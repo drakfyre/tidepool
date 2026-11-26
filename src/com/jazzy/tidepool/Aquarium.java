@@ -41,6 +41,8 @@ public class Aquarium {
         float len, sizeJ;
         Fish leader;               // school member: follows the leader at an offset
         float wx = 1e9f, wy, wz;   // where it last left a wake point in the galaxy
+        final ArrayList<float[]> trail = new ArrayList<>();   // its wake points in the galaxy
+        int id;                    // stable wake id (0..15) of a fish that makes wakes (singles + school leaders)
         float ox, oy, oz;
     }
 
@@ -54,7 +56,6 @@ public class Aquarium {
     int liveN = 0;
     final float[] wake = new float[WAKES * 4], wakeD = new float[WAKES * 4];
     int wakeNext = 0;
-    { for (int i = 0; i < WAKES; i++) wake[i * 4 + 3] = -99; }
     static final float GAL_X = 0, GAL_Y = 0, GAL_Z = -0.42f, GAL_R = 0.33f;
     volatile float refr = 0.075f;   // how much the water bends the fish (same as the sea backdrop); tune --ef fish_refr F
     final Random rnd = new Random();
@@ -69,6 +70,8 @@ public class Aquarium {
             int[] counts = {0, 3, 2, 2, 2, 1};
             for (int k = 1; k < counts.length; k++) for (int i = 0; i < counts[k]; i++) fish.add(newFish(k, true));
             for (int s = 0; s < 2; s++) school(12, true);
+            int c = 0;
+            for (Fish f : fish) if (f.leader == null) f.id = Math.min(LIVE - 1, c++);
         }
     }
 
@@ -153,26 +156,37 @@ public class Aquarium {
                 float wr = schoolLead ? 0.11f : Math.max(0.05f, f.len);
                 float gx = f.x - GAL_X, gy = f.y - GAL_Y, gz = f.z - GAL_Z;
                 float gd = (float) Math.sqrt(gx * gx + gy * gy + gz * gz) / (GAL_R + wr);
+                float hl = (float) Math.sqrt(f.hx * f.hx + f.hy * f.hy + f.hz * f.hz) + 1e-5f;
+                int id = f.id;
+                live[id * 4] = f.x; live[id * 4 + 1] = f.y; live[id * 4 + 2] = f.z; live[id * 4 + 3] = wr;
+                liveD[id * 4] = liveD[id * 4 + 1] = liveD[id * 4 + 2] = 0;   // weight 0 = not in the galaxy
                 if (gd < 1) {
                     float wgt = Math.min(1, (1 - gd) / 0.25f);   // fades in/out at the galaxy's edge
                     wgt = wgt * wgt * (3 - 2 * wgt);
-                    float hl = (float) Math.sqrt(f.hx * f.hx + f.hy * f.hy + f.hz * f.hz) + 1e-5f;
                     float k = Math.max(0.01f, wgt) / hl;           // heading * weight (shader splits them)
-                    if (liveN < LIVE) {   // the fish itself: a continuous bow wave
-                        int j = liveN++;
-                        live[j * 4] = f.x; live[j * 4 + 1] = f.y; live[j * 4 + 2] = f.z; live[j * 4 + 3] = wr;
-                        liveD[j * 4] = f.hx * k; liveD[j * 4 + 1] = f.hy * k; liveD[j * 4 + 2] = f.hz * k;
-                    }
+                    liveD[id * 4] = f.hx * k; liveD[id * 4 + 1] = f.hy * k; liveD[id * 4 + 2] = f.hz * k;   // the bow wave
                     float mx = f.x - f.wx, my = f.y - f.wy, mz = f.z - f.wz;
                     if (mx * mx + my * my + mz * mz > wr * wr * 0.16f) {   // trail: close enough to blend smoothly
                         f.wx = f.x; f.wy = f.y; f.wz = f.z;
-                        int i = wakeNext++ % WAKES;
-                        wake[i * 4] = f.x; wake[i * 4 + 1] = f.y; wake[i * 4 + 2] = f.z; wake[i * 4 + 3] = t;
-                        wakeD[i * 4] = f.hx * k; wakeD[i * 4 + 1] = f.hy * k; wakeD[i * 4 + 2] = f.hz * k;
-                        wakeD[i * 4 + 3] = wr;
+                        f.trail.add(new float[]{f.x, f.y, f.z, t, f.hx * k, f.hy * k, f.hz * k, wr});
+                        wakeNext++;
                     }
                 } else f.wx = 1e9f;
+                while (!f.trail.isEmpty() && t - f.trail.get(0)[3] > 3) f.trail.remove(0);
             }
+        }
+        // pack the trails grouped by fish (the shader handles one fish at a time: no per-fish arrays on the GPU)
+        int n = 0;
+        liveN = 0;
+        for (Fish f : fish) {
+            if (f.leader != null || (f.len == 0 && f.kind != 0)) continue;
+            int start = n;
+            for (int k = Math.max(0, f.trail.size() - (WAKES - n)); k < f.trail.size() && n < WAKES; k++) {
+                float[] p = f.trail.get(k);
+                System.arraycopy(p, 0, wake, n * 4, 4); System.arraycopy(p, 4, wakeD, n * 4, 4); n++;
+            }
+            liveD[f.id * 4 + 3] = start + n * 128f;       // this fish's trail range [start, end)
+            liveN = Math.max(liveN, f.id + 1);
         }
     }
 

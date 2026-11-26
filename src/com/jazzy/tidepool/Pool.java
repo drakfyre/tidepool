@@ -247,18 +247,24 @@ public class Pool implements GLSurfaceView.Renderer {
         "vec3 push(vec3 d, vec3 dir, float r){ dir /= length(dir); vec3 side = d - dir*dot(d, dir); vec3 sn = side/(length(side) + 1e-4);\n" +
         "  return (sn*1.0 + cross(dir, sn)*0.8 + dir*0.4) * r; }\n" +
         "out vec3 vC;\n" +
-        // overlapping influences don't add up: how far a star is pushed = the STRONGEST influence on it,
-        // its direction = their weighted average. A new trail point is born exactly as strong as the fish's
-        // own bow wave at that spot, so the max never jumps (adding them popped the stars out at every point)
-        "void main(){ vec3 w = (uModel*vec4(aPos,1.)).xyz; vec3 acc = vec3(0.); float stir = 0., mx = 0.;\n" +
-        "  for (int i = 0; i < 16; i++) { if (i >= uLiveN) break;\n" +
-        "    vec3 d = w - uLive[i].xyz; float r = uLive[i].w, f = exp(-dot(d,d)/(r*r)); if (f < 0.01) continue;\n" +
-        "    f *= length(uLiveD[i].xyz); acc += push(d, uLiveD[i].xyz, r) * f; stir += f; mx = max(mx, f); }\n" +
-        "  for (int i = 0; i < 96; i++) {\n" +
+        // overlapping influences don't add up. Per fish (its bow wave + its trail): how far = its STRONGEST
+        // influence, direction = the weighted average of its own sources (a new trail point is born identical
+        // to the bow wave, so neither changes). Then the fish are combined the same way, max + average, so one
+        // fish's new trail points can't tug the direction of stars another fish is pushing.
+        "void main(){ vec3 w = (uModel*vec4(aPos,1.)).xyz;\n" +
+        "  vec3 acc = vec3(0.); float stir = 0., mx = 0.;\n" +
+        "  for (int k = 0; k < 16; k++) { if (k >= uLiveN) break;\n" +   // one fish: its bow wave + its trail
+        "    float rg = uLiveD[k].w; int i0 = int(mod(rg, 128.) + 0.5), i1 = int(floor(rg/128. + 0.001));\n" +
+        "    vec3 fa = vec3(0.); float fs = 0., fm = 0.;\n" +
+        "    float lw = length(uLiveD[k].xyz);\n" +
+        "    if (lw > 1e-3) { vec3 d = w - uLive[k].xyz; float r = uLive[k].w, f = exp(-dot(d,d)/(r*r)) * lw;\n" +
+        "      if (f > 0.005) { fa += push(d, uLiveD[k].xyz, r) * f; fs += f; fm = f; } }\n" +
+        "    for (int i = i0; i < i1; i++) {\n" +
         "    float a = uTime - uWake[i].w; if (a < 0. || a > 3.) continue;\n" +
-        "    vec3 d = w - uWake[i].xyz; float r = uWakeD[i].w, f = exp(-dot(d,d)/(r*r)); if (f < 0.01) continue;\n" +
+        "    float r = uWakeD[i].w; vec3 d = w - uWake[i].xyz; float f = exp(-dot(d,d)/(r*r)); if (f < 0.005) continue;\n" +
         "    float env = exp(-a*1.2) * smoothstep(3., 2., a), fe = f*env*length(uWakeD[i].xyz);\n" +   // fully gone by 3 s
-        "    acc += push(d, uWakeD[i].xyz, r) * fe; stir += fe; mx = max(mx, fe); }\n" +
+        "      fa += push(d, uWakeD[i].xyz, r) * fe; fs += fe; fm = max(fm, fe); }\n" +
+        "    if (fs > 1e-4) { acc += fa / fs * fm; stir += fm; mx = max(mx, fm); } }\n" +
         "  vec3 disp = stir > 1e-4 ? acc / stir * mx : vec3(0.); w += disp; gl_Position = uVP*vec4(w, 1.);\n" +
         "  float d = max(distance(w, uEye), 0.05);\n" +
         "  gl_PointSize = clamp(uSize/d, 1.5, 64.); vC = aCol*(1. + min(length(disp)/0.03, 1.)); }\n";
