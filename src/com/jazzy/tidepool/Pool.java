@@ -241,11 +241,20 @@ public class Pool implements GLSurfaceView.Renderer {
     static final String PT_VS =
         "#version 300 es\n" +
         "layout(location=0) in vec3 aPos; layout(location=1) in vec3 aCol;\n" +
-        "uniform mat4 uMVP, uModel; uniform vec3 uEye; uniform float uSize;\n" +
+        "uniform mat4 uVP, uModel; uniform vec3 uEye; uniform float uSize, uTime;\n" +
+        "uniform vec4 uWake[64], uWakeD[64];\n" +   // fish wakes: pos + time, heading + radius
         "out vec3 vC;\n" +
-        "void main(){ vec4 w = uModel*vec4(aPos,1.); gl_Position = uMVP*vec4(aPos,1.);\n" +
-        "  float d = max(distance(w.xyz, uEye), 0.05);\n" +
-        "  gl_PointSize = clamp(uSize/d, 1.5, 64.); vC = aCol; }\n";
+        "void main(){ vec3 w = (uModel*vec4(aPos,1.)).xyz; vec3 disp = vec3(0.); float stir = 0.;\n" +
+        "  for (int i = 0; i < 64; i++) {\n" +
+        "    float a = uTime - uWake[i].w; if (a < 0. || a > 4.) continue;\n" +
+        "    vec3 d = w - uWake[i].xyz; float r = uWakeD[i].w, f = exp(-dot(d,d)/(r*r)); if (f < 0.01) continue;\n" +
+        "    vec3 dir = uWakeD[i].xyz, side = d - dir*dot(d, dir); vec3 sn = side/(length(side) + 1e-4);\n" +
+        // shoved aside fast, swirled around the path and dragged along, then pulled back with a little overshoot
+        "    float env = (1. - exp(-a*10.)) * exp(-a*1.3) * cos(a*1.4);\n" +
+        "    disp += (sn*1.0 + cross(dir, sn)*0.8 + dir*0.4) * r * f * env; stir += f*abs(env); }\n" +
+        "  w += disp; gl_Position = uVP*vec4(w, 1.);\n" +
+        "  float d = max(distance(w, uEye), 0.05);\n" +
+        "  gl_PointSize = clamp(uSize/d, 1.5, 64.); vC = aCol*(1. + min(stir, 1.5)*1.2); }\n";
     static final String PT_FS =
         "#version 300 es\nprecision mediump float; in vec3 vC; out vec4 o;\n" +
         "uniform vec3 uTint; uniform float uTintAmt, uGain;\n" +
@@ -643,6 +652,7 @@ public class Pool implements GLSurfaceView.Renderer {
         cam = new CamFeed(oesTex);
         camValid = false;
         if (act != null && act.resumed) act.runOnUiThread(act::applyBg);   // starts the camera unless it's the sea
+        aquarium.pool = this;
         aquarium.init();
         particles = new Mesh(clusterMesh(6000), 6);
         quad = new Mesh(new float[]{-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1}, 2);
@@ -753,7 +763,7 @@ public class Pool implements GLSurfaceView.Renderer {
         fpsN++;
         if (ns - fpsT0 > 5_000_000_000L) {   // frame rate, to logcat (tag Tidepool) every 5 s
             fps = fpsN * 1e9f / (ns - fpsT0); fpsN = 0; fpsT0 = ns;
-            Log.i(TAG, String.format("FPS %.1f sea %.2f fish %d", fps, aqua, aquarium.fish.size()));
+            Log.i(TAG, String.format("FPS %.1f sea %.2f fish %d wakes %d", fps, aqua, aquarium.fish.size(), aquarium.wakeNext));
         }
         t = (SystemClock.uptimeMillis() - start) / 1000f;
         takeApps();
@@ -1071,7 +1081,10 @@ public class Pool implements GLSurfaceView.Renderer {
         Matrix.scaleM(model, 0, s, s, s);
         Matrix.multiplyMM(mvp, 0, vp, 0, model, 0);
         GLES30.glUseProgram(ptProg);
-        GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(ptProg, "uMVP"), 1, false, mvp, 0);
+        GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(ptProg, "uVP"), 1, false, vp, 0);
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(ptProg, "uTime"), t);
+        GLES30.glUniform4fv(GLES30.glGetUniformLocation(ptProg, "uWake"), Aquarium.WAKES, aquarium.wake, 0);
+        GLES30.glUniform4fv(GLES30.glGetUniformLocation(ptProg, "uWakeD"), Aquarium.WAKES, aquarium.wakeD, 0);
         GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(ptProg, "uModel"), 1, false, model, 0);
         GLES30.glUniform3f(GLES30.glGetUniformLocation(ptProg, "uEye"), ex, ey, ez);
         GLES30.glUniform1f(GLES30.glGetUniformLocation(ptProg, "uSize"), 0.0025f * bh * ez / H);
