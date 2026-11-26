@@ -399,6 +399,7 @@ public class LauncherActivity extends Activity {
                 if (i.hasExtra("tint")) pool.waterTint = i.getFloatExtra("tint", 1);
                 if (i.hasExtra("amp")) pool.camAmp = i.getFloatExtra("amp", 0.5f);
                 if (i.hasExtra("fish_refr")) pool.aquarium.refr = i.getFloatExtra("fish_refr", 0.075f);
+                if (i.hasExtra("chrome")) pool.chrome = i.getFloatExtra("chrome", 1);
                 if (i.hasExtra("glow")) pool.bevelGlow = i.getFloatExtra("glow", 1);
                 if (i.hasExtra("tap_x")) {
                     float x = i.getFloatExtra("tap_x", 0.5f), y = i.getFloatExtra("tap_y", 0.5f);

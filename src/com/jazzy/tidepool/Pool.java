@@ -388,8 +388,23 @@ public class Pool implements GLSurfaceView.Renderer {
         "#version 300 es\nprecision highp float;\n" +
         "in vec3 vW; in vec3 vN; in vec2 vUV; in float vFront; out vec4 o;\n" +
         "uniform sampler2D uAtlas, uCam; uniform vec4 uCell; uniform vec3 uEye, uColor;\n" +
-        "uniform float uTime, uHover, uHasCam, uAlpha, uRefl;\n" +
+        "uniform float uTime, uHover, uHasCam, uAlpha, uRefl, uChrome;\n" +
         WATER_FN +
+        // shiny trophy environment (N64 Mario Kart chrome): bright sky + puffy clouds, glowing pink-gold
+        // horizon, warm checkered ground, a sun glint. R = reflection direction in window space.
+        "vec3 envMap(vec3 R){ R = normalize(R); float y = R.y;\n" +
+        "  vec2 az = normalize(R.xz + 1e-4);\n" +
+        "  vec3 sky = mix(vec3(0.20,0.45,1.0), vec3(0.62,0.88,1.0), smoothstep(0.75, 0.05, y));\n" +
+        "  float cl = vn(az*2.6 + vec2(y*5., uTime*0.03)) * 0.65 + vn(az*6.1 - vec2(y*9., 0.)) * 0.35;\n" +
+        "  sky = mix(sky, vec3(1.0, 0.98, 1.0), smoothstep(0.52, 0.72, cl) * smoothstep(0.02, 0.25, y) * smoothstep(0.9, 0.5, y));\n" +
+        "  vec2 g = R.xz / min(y, -0.05);\n" +                                       // ground plane, checkered
+        "  float ch = mod(floor(g.x*1.6) + floor(g.y*1.6), 2.);\n" +
+        "  vec3 ground = mix(vec3(1.0, 0.62, 0.18), vec3(0.95, 0.35, 0.55), ch) * mix(1.0, 0.55, smoothstep(-0.1, -0.9, y));\n" +
+        "  vec3 c = y > 0. ? sky : ground;\n" +
+        "  c = mix(c, vec3(1.0, 0.85, 0.95), exp(-abs(y)*16.));\n" +                 // glowing horizon band
+        "  c += vec3(1.0, 0.95, 0.8) * (pow(max(dot(R, normalize(vec3(-0.45, 0.7, 0.55))), 0.), 180.)*3.\n" +
+        "     + pow(max(dot(R, normalize(vec3(-0.45, 0.7, 0.55))), 0.), 12.)*0.35);\n" +   // sun glint + glow
+        "  return c; }\n" +
         "void main(){\n" +
         "  vec3 n = normalize(vN); vec3 V = normalize(uEye - vW);\n" +
         "  if (uRefl > 0.5 && vW.z > 0.) discard;\n" +                 // mirror image of a submerged part
@@ -410,8 +425,13 @@ public class Pool implements GLSurfaceView.Renderer {
         "  float spec = pow(max(dot(n, normalize(L+V)), 0.), front ? 70. : 160.);\n" +
         "  float fres = pow(1. - max(dot(n, V), 0.), 3.);\n" +
         "  vec3 c = front ? face*(0.86 + 0.2*diff) : uColor*(0.25 + 0.55*diff) + vec3(0.06,0.08,0.1);\n" +
+        // chrome: the sides + bevel are mirror metal tinted by the tile's colour; the art gets a fresnel sheen
+        "  vec3 env = envMap(reflect(-V, n));\n" +
+        "  vec3 tint = mix(uColor, vec3(1.), 0.45);\n" +
+        "  if (!front) c = mix(c, env*tint*1.05, 0.85*uChrome);\n" +
+        "  else c += env*tint*(0.06 + 0.5*fres)*uChrome;\n" +
         // crystal edges: the bevel + sides catch the light and a smear of the room (camera matcap)
-        "  if (!front && uHasCam > 0.5) c += texture(uCam, clamp(0.5 + n.xy*0.42, 0.02, 0.98)).rgb * 0.35;\n" +
+        "  if (!front && uHasCam > 0.5) c += (1. - 0.7*uChrome) * texture(uCam, clamp(0.5 + n.xy*0.42, 0.02, 0.98)).rgb * 0.35;\n" +
         "  c += spec*(front ? 0.18 : 0.7) + fres*mix(uColor, vec3(1.), 0.5)*0.35;\n" +
         "  c += uHover * (0.07 + fres*0.6) * mix(uColor, vec3(1.), 0.35);\n" +
         // underwater: bluer, darker, caustic shimmer, then gone
@@ -1033,6 +1053,7 @@ public class Pool implements GLSurfaceView.Renderer {
         GLES30.glUniform3f(GLES30.glGetUniformLocation(tileProg, "uEye"), ex, ey, ez);
         GLES30.glUniform1f(GLES30.glGetUniformLocation(tileProg, "uTime"), t);
         GLES30.glUniform1f(GLES30.glGetUniformLocation(tileProg, "uAlpha"), 1);
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(tileProg, "uChrome"), chrome);
         GLES30.glUniform1f(GLES30.glGetUniformLocation(tileProg, "uHasCam"), camValid && aqua < 0.5f ? 1 : 0);
         GLES30.glUniform1i(GLES30.glGetUniformLocation(tileProg, "uAtlas"), 0);
         GLES30.glUniform1i(GLES30.glGetUniformLocation(tileProg, "uCam"), 1);
@@ -1209,6 +1230,7 @@ public class Pool implements GLSurfaceView.Renderer {
     }
 
     volatile float waterTint = 1f;
+    volatile float chrome = 1f;   // trophy chrome on the tiles (tune: --ef chrome F, 0 = off)
     volatile float camAmp = 0.5f, bevelGlow = 1f;   // tune: --ef amp F --ef glow F   // Caribbean tint strength (tune: --ef tint F)
 
     static final float CAM_ZOOM = 0.750f;   // Jazzy's tuned value in Stereo Window
