@@ -29,6 +29,22 @@ public class LauncherActivity extends Activity {
     static final String TAG = "Tidepool";
     static final String ACTION = "com.jazzy.tidepool.TUNE";
 
+    // Meta's runtime telemetry thread (OVR::RuntimeTel) in our process unbinds a service through the
+    // PREVIOUS activity when the OpenXR instance is rebuilt for a new one; that context is already
+    // destroyed, so unbindService throws and the whole app died (close panel -> reopen = crash,
+    // also the boot-start test). Let just that thread end instead.
+    static {
+        final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((th, e) -> {
+            if (th.getName().startsWith("OVR::") && e instanceof IllegalArgumentException
+                    && String.valueOf(e.getMessage()).startsWith("Service not registered")) {
+                Log.w(TAG, "ignored runtime telemetry crash on " + th.getName() + ": " + e.getMessage());
+                return;
+            }
+            if (prev != null) prev.uncaughtException(th, e);
+        });
+    }
+
     GLSurfaceView gl;
     Pool pool;
     TextView status;
@@ -107,6 +123,20 @@ public class LauncherActivity extends Activity {
         registerReceiver(tune, new IntentFilter(ACTION), Context.RECEIVER_EXPORTED);
         HeadTracker.start(this);
         gl.postDelayed(statusTick, 500);
+        // remember the panel size: restore it once at start, then save whenever Jazzy resizes
+        final View decor = getWindow().getDecorView();
+        decor.post(() -> {
+            android.content.SharedPreferences ui = getSharedPreferences("ui", MODE_PRIVATE);
+            int sw = ui.getInt("win_w", 0), sh = ui.getInt("win_h", 0);
+            if (sw > 200 && sh > 200 && (Math.abs(decor.getWidth() - sw) > 4 || Math.abs(decor.getHeight() - sh) > 4))
+                requestResize(sw, sh);
+            decor.postDelayed(() -> sizeWatch = true, 2500);   // ignore the launch/restore settling
+        });
+        decor.addOnLayoutChangeListener((v, l, t2, r, b2, ol, ot, or, ob) -> {
+            if (!sizeWatch || (r - l == or - ol && b2 - t2 == ob - ot)) return;
+            decor.removeCallbacks(saveSize);
+            decor.postDelayed(saveSize, 1200);                 // after the drag settles
+        });
     }
 
     // ---------------------------------------------------------------- touch: tap / drag / long-press
@@ -258,6 +288,8 @@ public class LauncherActivity extends Activity {
             if (in.hasExtra("reload")) reloadApps();
             if (in.hasExtra("finish")) { finish(); return; }
             if (in.hasExtra("style")) setStyle(in.getIntExtra("style", 0));
+            if (in.hasExtra("dump_vw")) dumpVw();
+            if (in.hasExtra("resize_w")) requestResize(in.getIntExtra("resize_w", 0), in.getIntExtra("resize_h", 0));
             if (in.hasExtra("art_sweep")) { lastArtSweep = 0; artSweep(); }
             if (in.hasExtra("shot_ms")) gl.postDelayed(() -> gl.queueEvent(() -> pool.shot = true), in.getIntExtra("shot_ms", 400));
             final Intent i = in;
@@ -368,6 +400,42 @@ public class LauncherActivity extends Activity {
             android.view.Choreographer.getInstance().postFrameCallback(this);
         }
     };
+
+    boolean sizeWatch = false;
+    final Runnable saveSize = () -> {
+        View d = getWindow().getDecorView();
+        if (d.getWidth() < 200 || d.getHeight() < 200) return;
+        getSharedPreferences("ui", MODE_PRIVATE).edit().putInt("win_w", d.getWidth()).putInt("win_h", d.getHeight()).apply();
+        log("SIZE saved " + d.getWidth() + "x" + d.getHeight());
+    };
+
+    void requestResize(int w, int h) {
+        View d = getWindow().getDecorView();
+        log("RESIZE request " + w + "x" + h + " (now " + d.getWidth() + "x" + d.getHeight() + ")");
+        try {
+            Class.forName("horizonos.view.WindowExt").getMethod("requestWindowResize", android.view.Window.class, int.class, int.class)
+                    .invoke(null, getWindow(), w, h);
+        } catch (Throwable t) { log("RESIZE failed: " + t); }
+        d.postDelayed(() -> log("RESIZE after: " + d.getWidth() + "x" + d.getHeight()), 1500);
+    }
+
+    /** Debug: list Horizon window APIs (methods + signatures) into files/vw.txt. */
+    void dumpVw() {
+        StringBuilder sb = new StringBuilder();
+        for (String cn : new String[]{"horizonos.app.volumetricwindow.VolumetricWindowManager", "horizonos.view.WindowExt",
+                "horizonos.app.volumetricwindow.VolumetricWindowInfo", "horizonos.view.SurfaceViewExt", "metavr.view.WindowExt",
+                "horizonos.app.ActivityOptionsExt", "metavr.app.ActivityOptionsExt", "horizonos.view.WindowManagerExt",
+                "horizonos.app.volumetricwindow.VolumetricWindowOptions", "horizonos.app.ActivityExt"}) {
+            try {
+                Class<?> c = Class.forName(cn);
+                sb.append("== ").append(cn).append('\n');
+                for (java.lang.reflect.Method m : c.getDeclaredMethods()) sb.append("  ").append(m.toGenericString()).append('\n');
+            } catch (Throwable t) { sb.append("-- ").append(cn).append(": ").append(t).append('\n'); }
+        }
+        try (java.io.FileWriter fw = new java.io.FileWriter(new java.io.File(getFilesDir(), "vw.txt"))) { fw.write(sb.toString()); }
+        catch (Exception ignored) { }
+        log("VW dumped");
+    }
 
     void startPosePoll() {
         if (poseRunning || !posePollOk || !resumed) return;
