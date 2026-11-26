@@ -10,6 +10,11 @@ VR category, plus "Library (classic)") is a crystal tile on a rolodex drum float
   Coming back, all tiles rise out of the water again.
 - Drag up/down or thumbstick: spin the rolodex (rows sink at the top and bottom). Tap open water: ripple.
 - Long-press a tile: pin it to the top (star), again to unpin.
+- Top-right button: tile style Wide art -> Square art -> Icons. Wide art (two-column tiles) comes from
+  github.com/Anagan79Dev/LauncherIcons meta_landscape (what Quest Games Optimizer uses, 374x210);
+  square art from the OculusDB store mirror (720x720). Both are cached FOREVER in /sdcard/Tidepool/art/<pkg>/
+  (every version kept as kind-date-sha8.ext, newest wins; rechecked daily, misses weekly). Needs
+  `appops set com.jazzy.tidepool MANAGE_EXTERNAL_STORAGE allow`, else it caches in the app's files/art.
 - Starts itself after boot (BootReceiver), once the overlay app-op is granted.
 
 ## Build + install (no Gradle)
@@ -24,7 +29,7 @@ The app must be opened once after install (stopped apps get no boot broadcast).
 ## Debug
     am broadcast -a com.jazzy.tidepool.TUNE -p com.jazzy.tidepool --ez debug true    # status overlay
       --ez dry true (taps don't really launch)  --ef tap_x F --ef tap_y F  --ef hover_x F --ef hover_y F
-      --ef wheel F  --ef scroll ROWS  --ez shot true | --ei shot_ms N  --ez reload true  --ez finish true
+      --ef wheel F  --ef scroll ROWS  --ez shot true | --ei shot_ms N  --ez reload true  --ez finish true  --ei style 0|1|2  --ez art_sweep true
     am broadcast -a com.jazzy.tidepool.TEST_BOOT -p com.jazzy.tidepool   # boot path, from the background
     ./tools-shot.sh [TUNE extras]   # app's own GL frame -> shot.png / shot-left.png
 Logs persist in files/log.txt; app list in files/apps.txt (`run-as com.jazzy.tidepool cat files/...`).
