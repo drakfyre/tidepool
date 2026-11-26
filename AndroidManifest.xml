@@ -32,7 +32,7 @@
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|touchscreen|uiMode|density|fontScale">
             <meta-data android:name="com.oculus.vrshell.supports_free_resizing" android:value="true" />
-            <layout android:defaultWidth="1280dp" android:defaultHeight="800dp" />
+            <layout android:defaultWidth="671dp" android:defaultHeight="500dp" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

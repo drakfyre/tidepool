@@ -128,6 +128,7 @@ public class LauncherActivity extends Activity {
         decor.post(() -> {
             android.content.SharedPreferences ui = getSharedPreferences("ui", MODE_PRIVATE);
             int sw = ui.getInt("win_w", 0), sh = ui.getInt("win_h", 0);
+            log("SIZE at start " + decor.getWidth() + "x" + decor.getHeight() + (sw > 0 ? ", saved " + sw + "x" + sh : ", none saved"));
             if (sw > 200 && sh > 200 && (Math.abs(decor.getWidth() - sw) > 4 || Math.abs(decor.getHeight() - sh) > 4))
                 requestResize(sw, sh);
             decor.postDelayed(() -> sizeWatch = true, 2500);   // ignore the launch/restore settling
