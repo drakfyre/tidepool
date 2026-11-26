@@ -554,6 +554,7 @@ public class LauncherActivity extends Activity {
     protected void onResume() {
         super.onResume();
         resumed = true;
+        TidepoolService.start(this);  // resident notification; re-posted if it was swiped away
         gl.onResume();
         HeadTracker.start(this);     // no-op if running; revives a lost session
         startPosePoll();

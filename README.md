@@ -26,11 +26,15 @@ VR category, plus "Library (classic)") is a crystal tile on a rolodex drum float
   (`[color:passthrough] ... Running:1` = passthrough; no permission needed, not affected by our own Camera2
   use; SurfaceFlinger's ovrState says the same but needs DUMP), once a second while resumed, 2 readings to switch.
 - Starts itself after boot (BootReceiver), once the overlay app-op is granted.
+- **Resident notification** (0.4): TidepoolService, a tiny foreground service (like CalHUD's tracker), keeps an
+  ongoing "Tidepool - Tap to open your launcher" notification (+ "Open Tidepool" action) in the Quest notification
+  list. Started at boot and on every panel resume (which also brings it back if it was swiped away).
+  Needs `pm grant com.jazzy.tidepool android.permission.POST_NOTIFICATIONS`.
 
 ## Build + install (no Gradle)
     ./build.sh
     ./tools-adb.sh install -r tidepool.apk
-    ./tools-adb.sh shell 'pm grant com.jazzy.tidepool android.permission.CAMERA; pm grant com.jazzy.tidepool horizonos.permission.HEADSET_CAMERA; appops set com.jazzy.tidepool SYSTEM_ALERT_WINDOW allow'
+    ./tools-adb.sh shell 'pm grant com.jazzy.tidepool android.permission.CAMERA; pm grant com.jazzy.tidepool horizonos.permission.HEADSET_CAMERA; appops set com.jazzy.tidepool SYSTEM_ALERT_WINDOW allow; pm grant com.jazzy.tidepool android.permission.POST_NOTIFICATIONS'
 
 Keep the local debug.keystore (gitignored): a new key means install -r fails on signature mismatch.
 The app must be opened once after install (stopped apps get no boot broadcast).

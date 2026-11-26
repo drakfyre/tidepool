@@ -19,6 +19,7 @@ public class BootReceiver extends BroadcastReceiver {
         final PendingResult pr = goAsync();
         boolean overlay = android.provider.Settings.canDrawOverlays(app);
         note(app, "BOOT " + intent.getAction() + " canDrawOverlays=" + overlay);
+        TidepoolService.start(app);   // the "tap to open Tidepool" notification
         // give the Horizon shell a few seconds to come up first (goAsync allows ~10 s)
         new Handler(Looper.getMainLooper()).postDelayed(() -> {
             try {
