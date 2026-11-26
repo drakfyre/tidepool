@@ -17,6 +17,7 @@ VR category, plus "Library (classic)") is a crystal tile on a rolodex drum float
     ./tools-adb.sh install -r tidepool.apk
     ./tools-adb.sh shell 'pm grant com.jazzy.tidepool android.permission.CAMERA; pm grant com.jazzy.tidepool horizonos.permission.HEADSET_CAMERA; appops set com.jazzy.tidepool SYSTEM_ALERT_WINDOW allow'
 
+Keep the local debug.keystore (gitignored): a new key means install -r fails on signature mismatch.
 The app must be opened once after install (stopped apps get no boot broadcast).
 `HeadTracker` keeps Stereo Window's Java package so the native JNI names in headtrack.c bind unchanged.
 
