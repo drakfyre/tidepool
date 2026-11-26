@@ -1,0 +1,366 @@
+package com.jazzy.tidepool;
+
+import android.app.Activity;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.graphics.Color;
+import android.opengl.GLSurfaceView;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.util.Log;
+import android.view.MotionEvent;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
+import android.view.View;
+import android.widget.FrameLayout;
+import android.widget.TextView;
+
+import com.example.stereowindow.HeadTracker;
+
+/**
+ * Tidepool: a stereo launcher panel. Taps launch, drag or thumbstick scrolls the rolodex,
+ * long-press pins an app to the top. Debug: am broadcast -a com.jazzy.tidepool.TUNE -p com.jazzy.tidepool
+ *   --ez debug true|false   --ez shot true   --ef tap_x F --ef tap_y F [--ez dry true]
+ *   --ef hover_x F --ef hover_y F   --ef scroll F (rows)   --ez reload true
+ */
+public class LauncherActivity extends Activity {
+    static final String TAG = "Tidepool";
+    static final String ACTION = "com.jazzy.tidepool.TUNE";
+
+    GLSurfaceView gl;
+    Pool pool;
+    TextView status;
+    volatile boolean resumed = false;
+    boolean debug = false;
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        log("onCreate " + getIntent());
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Color.BLACK);
+        gl = new GLSurfaceView(this);
+        gl.setEGLContextClientVersion(3);
+        gl.setEGLConfigChooser(8, 8, 8, 8, 24, 0);
+        gl.setPreserveEGLContextOnPause(true);
+        pool = new Pool();
+        pool.act = this;
+        gl.setRenderer(pool);
+        root.addView(gl);
+        status = new TextView(this);
+        status.setTextColor(0xffffffff);
+        status.setTextSize(12);
+        status.setBackgroundColor(0x88000000);
+        status.setPadding(12, 6, 12, 6);
+        status.setVisibility(View.GONE);
+        root.addView(status, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+        setContentView(root);
+
+        if (checkSelfPermission("android.permission.CAMERA") != 0
+                || checkSelfPermission("horizonos.permission.HEADSET_CAMERA") != 0)
+            requestPermissions(new String[]{"android.permission.CAMERA", "horizonos.permission.HEADSET_CAMERA"}, 1);
+
+        gl.getHolder().addCallback(new SurfaceHolder.Callback() {
+            public void surfaceCreated(SurfaceHolder h) { applyStereo(); }
+            public void surfaceChanged(SurfaceHolder h, int f, int w, int hh) { }
+            public void surfaceDestroyed(SurfaceHolder h) { }
+        });
+        applyStereo();
+        gl.setOnTouchListener(touch);
+        gl.setOnHoverListener((v, e) -> {
+            int a = e.getActionMasked();
+            if (a == MotionEvent.ACTION_HOVER_EXIT) { pool.hoverFx = -1; return true; }
+            pool.hoverFy = e.getY() / Math.max(1, v.getHeight());
+            pool.hoverFx = e.getX() / Math.max(1, v.getWidth());
+            return true;
+        });
+        gl.setOnGenericMotionListener((v, e) -> {   // thumbstick / wheel = scroll the rolodex
+            if (e.getActionMasked() != MotionEvent.ACTION_SCROLL) return false;
+            final float d = e.getAxisValue(MotionEvent.AXIS_VSCROLL);
+            if (d == 0) return false;
+            gl.queueEvent(() -> pool.wheel(d));
+            return true;
+        });
+        reloadApps();
+        IntentFilter pf = new IntentFilter();
+        pf.addAction(Intent.ACTION_PACKAGE_ADDED);
+        pf.addAction(Intent.ACTION_PACKAGE_REMOVED);
+        // (not PACKAGE_CHANGED: system services toggle components about once a minute)
+        pf.addDataScheme("package");
+        registerReceiver(pkgs, pf);
+        registerReceiver(tune, new IntentFilter(ACTION), Context.RECEIVER_EXPORTED);
+        HeadTracker.start(this);
+        gl.postDelayed(statusTick, 500);
+    }
+
+    // ---------------------------------------------------------------- touch: tap / drag / long-press
+    final View.OnTouchListener touch = new View.OnTouchListener() {
+        float sx, sy, ly; boolean moved; long t0;
+        public boolean onTouch(View v, MotionEvent e) {
+            final float fx = e.getX() / Math.max(1, v.getWidth()), fy = e.getY() / Math.max(1, v.getHeight());
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    sx = e.getX(); sy = ly = e.getY(); moved = false; t0 = e.getEventTime();
+                    pool.hoverFx = -1;
+                    gl.queueEvent(() -> pool.press(fx, fy));
+                    v.postDelayed(longPress, 650);
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    if (!moved && Math.hypot(e.getX() - sx, e.getY() - sy) > 14) {
+                        moved = true;
+                        v.removeCallbacks(longPress);
+                        gl.queueEvent(() -> { pool.dragging = true; pool.release(false); });
+                    }
+                    if (moved) {
+                        final float dy = (e.getY() - ly) / Math.max(1, v.getHeight());
+                        gl.queueEvent(() -> pool.dragBy(dy));
+                    }
+                    ly = e.getY();
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    v.removeCallbacks(longPress);
+                    final boolean tap = !moved && !longFired && e.getActionMasked() == MotionEvent.ACTION_UP;
+                    longFired = false;
+                    if (moved) gl.queueEvent(pool::dragEnd);
+                    else gl.queueEvent(() -> pool.release(tap));
+                    return true;
+            }
+            return false;
+        }
+    };
+    boolean longFired = false;
+
+    /** Long-press a tile: pin it to the top (or unpin), with a splash. */
+    final Runnable longPress = () -> {
+        longFired = true;
+        gl.queueEvent(() -> {
+            int i = pool.pressed;
+            if (i < 0 || pool.apps == null) return;
+            Apps.App app = pool.apps.list.get(i);
+            float[] c = pool.tileCentre(i);
+            if (c != null) { pool.rippleM(c[0], c[1], 1.2f); }
+            pool.flare = Math.max(pool.flare, 0.6f);
+            pool.pressed = -1;
+            final String key = app.pkg + "/" + app.cls;
+            final boolean pin = !app.pinned;
+            runOnUiThread(() -> {
+                getSharedPreferences("pins", MODE_PRIVATE).edit().putBoolean(key, pin).apply();
+                log((pin ? "PIN " : "UNPIN ") + key);
+                reloadApps();
+            });
+        });
+    };
+
+    // ---------------------------------------------------------------- apps
+    Thread loader;
+
+    void reloadApps() {
+        if (loader != null && loader.isAlive()) { reloadAgain = true; return; }
+        loader = new Thread(() -> {
+            do {
+                reloadAgain = false;
+                try { pool.pending = Apps.load(this); }
+                catch (Throwable t) { Log.e(TAG, "APPS load failed", t); }
+            } while (reloadAgain);
+        }, "apps");
+        loader.start();
+    }
+    volatile boolean reloadAgain = false;
+
+    final BroadcastReceiver pkgs = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            log("PKG " + i.getAction() + " " + i.getData());
+            gl.removeCallbacks(reloadSoon);          // system apps change in bursts: reload once
+            gl.postDelayed(reloadSoon, 1500);
+        }
+    };
+
+    final Runnable reloadSoon = this::reloadApps;
+
+    void launch(Apps.App app) {
+        Intent i = new Intent(Intent.ACTION_MAIN).setComponent(app.comp())
+                .addCategory(app.vr ? "com.oculus.intent.category.VR" : Intent.CATEGORY_LAUNCHER)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+        if (dryLaunch) { log("LAUNCH (dry) " + app.comp().flattenToShortString()); gl.postDelayed(() -> gl.queueEvent(pool::resurface), 1500); return; }
+        try {
+            startActivity(i);
+            log("LAUNCH " + app.comp().flattenToShortString());
+        } catch (Throwable t) {
+            log("LAUNCH failed " + app.comp().flattenToShortString() + ": " + t);
+            gl.queueEvent(pool::resurface);
+        }
+        // a 2D app opens beside us and we never pause: bring the tile back up anyway
+        gl.postDelayed(() -> { if (resumed) gl.queueEvent(pool::resurface); }, 2500);
+    }
+    boolean dryLaunch = false;
+
+    // ---------------------------------------------------------------- debug broadcast
+    final BroadcastReceiver tune = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent in) {
+            if (in.hasExtra("debug")) { debug = in.getBooleanExtra("debug", true); status.setVisibility(debug ? View.VISIBLE : View.GONE); }
+            if (in.hasExtra("dry")) dryLaunch = in.getBooleanExtra("dry", true);
+            if (in.hasExtra("reload")) reloadApps();
+            if (in.hasExtra("finish")) { finish(); return; }
+            if (in.hasExtra("shot_ms")) gl.postDelayed(() -> gl.queueEvent(() -> pool.shot = true), in.getIntExtra("shot_ms", 400));
+            final Intent i = in;
+            gl.queueEvent(() -> {
+                if (i.hasExtra("shot")) pool.shot = true;
+                if (i.hasExtra("scroll")) pool.vel = 0;
+                if (i.hasExtra("scroll")) pool.scroll = i.getFloatExtra("scroll", 0);
+                if (i.hasExtra("wheel")) pool.wheel(i.getFloatExtra("wheel", 1));
+                if (i.hasExtra("hover_x")) { pool.hoverFx = i.getFloatExtra("hover_x", -1); pool.hoverFy = i.getFloatExtra("hover_y", 0.5f); }
+                if (i.hasExtra("resurface")) pool.resurface();
+                if (i.hasExtra("tap_x")) {
+                    float x = i.getFloatExtra("tap_x", 0.5f), y = i.getFloatExtra("tap_y", 0.5f);
+                    pool.press(x, y);
+                    log("TAP test (" + x + ", " + y + ") -> tile " + pool.pressed
+                            + (pool.pressed >= 0 && pool.apps != null ? " " + pool.apps.list.get(pool.pressed).label : ""));
+                    pool.release(true);
+                }
+            });
+        }
+    };
+
+    final Runnable statusTick = new Runnable() {
+        public void run() {
+            if (debug) status.setText(String.format("Tidepool  %d apps  cols %d rows %d  scroll %.2f  hovered %d\n%s  %s\n%s\n%s",
+                    pool.apps == null ? 0 : pool.apps.list.size(), pool.cols, pool.rows, pool.scroll, pool.hovered,
+                    pool.headInfo, pool.camTiming, pool.cam != null ? pool.cam.info : "", HeadTracker.status()));
+            gl.postDelayed(this, 500);
+        }
+    };
+
+    /** Log + persist (logcat rolls over fast on Horizon). */
+    void log(String s) {
+        Log.i(TAG, s);
+        try (java.io.FileWriter fw = new java.io.FileWriter(new java.io.File(getFilesDir(), "log.txt"), true)) {
+            fw.write(new java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.US).format(new java.util.Date()) + " " + s + "\n");
+        } catch (Exception ignored) { }
+    }
+
+    // ---------------------------------------------------------------- side-by-side stereo
+    void applyStereo() {
+        for (String cls : new String[]{"metavr.view.SurfaceViewExt", "horizonos.view.SurfaceViewExt"}) {
+            try {
+                Class.forName(cls).getMethod("setStereoComposition", SurfaceView.class, int.class).invoke(null, gl, 1);
+                return;
+            } catch (Throwable t) { Log.i(TAG, "STEREO " + cls + ": " + t); }
+        }
+    }
+
+    // ---------------------------------------------------------------- window pose, every display frame
+    Object vwmObj, winTok;
+    java.lang.reflect.Method mInfo, mPose, mPos, mOri, mBounds, mW, mH;
+    final java.lang.reflect.Method[] mXyzw = new java.lang.reflect.Method[4], mPxyz = new java.lang.reflect.Method[3];
+    boolean posePollOk = true, poseRunning = false;
+    int posePollTries;
+
+    boolean initPosePoll() {
+        try {
+            Class<?> vwm = Class.forName("horizonos.app.volumetricwindow.VolumetricWindowManager");
+            vwmObj = getSystemService(vwm);
+            winTok = Class.forName("horizonos.view.WindowExt")
+                    .getMethod("getVolumetricWindowToken", android.view.Window.class).invoke(null, getWindow());
+            mInfo = vwm.getMethod("getWindowInfo", winTok.getClass());
+            Object info = mInfo.invoke(vwmObj, winTok);
+            mPose = info.getClass().getMethod("getPose");
+            mBounds = info.getClass().getMethod("getBounds");
+            Object pose = mPose.invoke(info);
+            mPos = pose.getClass().getMethod("getPosition");
+            mOri = pose.getClass().getMethod("getOrientation");
+            Object ori = mOri.invoke(pose);
+            String[] n = {"getX", "getY", "getZ", "getW"};
+            for (int k = 0; k < 4; k++) mXyzw[k] = ori.getClass().getMethod(n[k]);
+            Object pos = mPos.invoke(pose);
+            for (int k = 0; k < 3; k++) mPxyz[k] = pos.getClass().getMethod(n[k]);
+            Object ext = mBounds.invoke(info);
+            mW = ext.getClass().getMethod("getWidth");
+            mH = ext.getClass().getMethod("getHeight");
+            return true;
+        } catch (Throwable t) {
+            if (posePollTries % 8 == 0) Log.i(TAG, "pose poll init failed (try " + posePollTries + "): " + t);
+            return false;
+        }
+    }
+
+    final android.view.Choreographer.FrameCallback posePoll = new android.view.Choreographer.FrameCallback() {
+        @Override public void doFrame(long frameNs) {
+            if (!poseRunning) return;
+            try {
+                Object info = mInfo.invoke(vwmObj, winTok);
+                Object pose = mPose.invoke(info), pos = mPos.invoke(pose), ori = mOri.invoke(pose);
+                Object ext = mBounds.invoke(info);
+                final float[] p7 = new float[7];
+                for (int k = 0; k < 3; k++) p7[k] = (Float) mPxyz[k].invoke(pos);
+                for (int k = 0; k < 4; k++) p7[3 + k] = (Float) mXyzw[k].invoke(ori);
+                final float ww = (Float) mW.invoke(ext), wh = (Float) mH.invoke(ext);
+                gl.queueEvent(() -> pool.setWindow(p7, ww, wh));
+            } catch (Throwable t) {
+                Log.i(TAG, "pose poll failed: " + t);
+                poseRunning = false;
+                return;
+            }
+            android.view.Choreographer.getInstance().postFrameCallback(this);
+        }
+    };
+
+    void startPosePoll() {
+        if (poseRunning || !posePollOk || !resumed) return;
+        if (mInfo == null && !initPosePoll()) {
+            mInfo = null;
+            if (++posePollTries < 40) gl.postDelayed(this::startPosePoll, 250); else posePollOk = false;
+            return;
+        }
+        poseRunning = true;
+        android.view.Choreographer.getInstance().postFrameCallback(posePoll);
+    }
+
+    // ---------------------------------------------------------------- lifecycle
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
+        gl.queueEvent(() -> { if (pool.cam != null) pool.cam.stop(); });
+        gl.postDelayed(() -> { if (pool.cam != null && resumed) pool.cam.start(this); }, 300);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        resumed = true;
+        gl.onResume();
+        HeadTracker.start(this);     // no-op if running; revives a lost session
+        startPosePoll();
+        if (pool.cam != null) pool.cam.start(this);
+        gl.queueEvent(pool::resurface);
+        log("onResume");
+    }
+
+    @Override
+    protected void onPause() {
+        resumed = false;
+        poseRunning = false;
+        // a resident launcher must let go of the passthrough camera and the tracker for the app it opened
+        if (pool.cam != null) pool.cam.stop();
+        HeadTracker.stop(this);
+        gl.onPause();
+        log("onPause");
+        super.onPause();
+    }
+
+    @Override
+    protected void onNewIntent(Intent i) {   // launcher icon pressed again while we're open
+        super.onNewIntent(i);
+        gl.queueEvent(pool::resurface);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (pool.cam != null) pool.cam.stop();
+        HeadTracker.stop(this);
+        unregisterReceiver(tune);
+        unregisterReceiver(pkgs);
+        super.onDestroy();
+    }
+}

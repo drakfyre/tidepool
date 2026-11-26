@@ -1,0 +1,29 @@
+# Tidepool
+
+A stereo launcher panel for Quest 3 (Fathom), built on Stereo Window's tech: the panel is real
+side-by-side stereo with head tracking, the glass is moving water over the refracted passthrough
+camera with a crystal bevel, a galaxy floats behind it, and every installed app (2D LAUNCHER + Quest
+VR category, plus "Library (classic)") is a crystal tile on a rolodex drum floating out of the water.
+
+- Point: the tile under the pointer lifts and glows, ripples the water, and tints the galaxy.
+- Tap: the tile hops, dives into the water with a splash, galaxy flares, app launches.
+  Coming back, all tiles rise out of the water again.
+- Drag up/down or thumbstick: spin the rolodex (rows sink at the top and bottom). Tap open water: ripple.
+- Long-press a tile: pin it to the top (star), again to unpin.
+- Starts itself after boot (BootReceiver), once the overlay app-op is granted.
+
+## Build + install (no Gradle)
+    ./build.sh
+    ./tools-adb.sh install -r tidepool.apk
+    ./tools-adb.sh shell 'pm grant com.jazzy.tidepool android.permission.CAMERA; pm grant com.jazzy.tidepool horizonos.permission.HEADSET_CAMERA; appops set com.jazzy.tidepool SYSTEM_ALERT_WINDOW allow'
+
+The app must be opened once after install (stopped apps get no boot broadcast).
+`HeadTracker` keeps Stereo Window's Java package so the native JNI names in headtrack.c bind unchanged.
+
+## Debug
+    am broadcast -a com.jazzy.tidepool.TUNE -p com.jazzy.tidepool --ez debug true    # status overlay
+      --ez dry true (taps don't really launch)  --ef tap_x F --ef tap_y F  --ef hover_x F --ef hover_y F
+      --ef wheel F  --ef scroll ROWS  --ez shot true | --ei shot_ms N  --ez reload true  --ez finish true
+    am broadcast -a com.jazzy.tidepool.TEST_BOOT -p com.jazzy.tidepool   # boot path, from the background
+    ./tools-shot.sh [TUNE extras]   # app's own GL frame -> shot.png / shot-left.png
+Logs persist in files/log.txt; app list in files/apps.txt (`run-as com.jazzy.tidepool cat files/...`).

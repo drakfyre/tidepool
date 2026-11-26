@@ -1,0 +1,906 @@
+package com.jazzy.tidepool;
+
+import android.graphics.Bitmap;
+import android.opengl.EGL14;
+import android.opengl.GLES30;
+import android.opengl.GLSurfaceView;
+import android.opengl.GLUtils;
+import android.opengl.Matrix;
+import android.os.SystemClock;
+import android.util.Log;
+
+import com.example.stereowindow.HeadTracker;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
+import java.util.ArrayList;
+
+import javax.microedition.khronos.egl.EGLConfig;
+import javax.microedition.khronos.opengles.GL10;
+
+/**
+ * Tidepool's renderer. Same stereo set-up as Stereo Window: window coordinates in metres, the glass
+ * is z = 0, the viewer at +z, one off-axis frustum per eye through the real (head-tracked) panel.
+ * Layers: the water on the glass (refracted passthrough + crystal bevel), the galaxy behind it,
+ * and the app tiles on a rolodex drum whose front row floats just out of the water.
+ */
+public class Pool implements GLSurfaceView.Renderer {
+    static final String TAG = LauncherActivity.TAG;
+    LauncherActivity act;
+
+    // ---------------------------------------------------------------- window + head (from Stereo Window)
+    final float[] realWin = new float[7];
+    volatile float realW = 0, realH = 0;
+    volatile boolean haveReal = false;
+    float ipd = 0.063f, dist = 0.9f, widthM = 0.9f;
+    final float[] pose = new float[28];
+    int lastFlags = 0;
+    String headInfo = "";
+
+    void setWindow(float[] p7, float w, float h) {
+        System.arraycopy(p7, 0, realWin, 0, 7);
+        realW = w; realH = h; haveReal = w > 0 && h > 0;
+    }
+
+    // ---------------------------------------------------------------- GL state
+    int w = 1, h = 1, bw = 1, bh = 1;
+    int ptProg, oesProg, frostProg, tileProg;
+    CamFeed cam;
+    int oesTex, clearFbo, clearTex;
+    static final int CLEAR_RES = 1024;
+    boolean camValid = false;
+    final float[] texM = new float[16], frostHead = new float[7];
+    boolean frostHeadValid = false;
+    String camTiming = "";
+    Mesh particles, quad, tile;
+    final long start = SystemClock.uptimeMillis();
+    long lastNs = 0;
+    float t = 0;
+
+    // ---------------------------------------------------------------- the apps + atlas
+    volatile Apps pending;          // set from the loader thread, picked up on the GL thread
+    Apps apps;
+    int[] atlas = new int[0];
+
+    // ---------------------------------------------------------------- layout / animation
+    int cols = 5, rows = 0;
+    float pitch = 0.1f, size = 0.08f, drumR = 0.5f, pop = 0.02f, lastW = 0.9f, lastH = 0.56f;
+    float scroll = 0, vel = 0, dragVel = 0, lo = 0, hi = 0;
+    boolean dragging = false, scrollInit = false;
+    float[] hoverAmt = new float[0], pressAmt = new float[0];
+    int hovered = -1, pressed = -1;
+    volatile float hoverFx = -1, hoverFy = -1;   // pointer over the panel (fractions), <0 = none
+    float riseT0 = -10;                          // entrance: tiles rise out of the water
+    int launching = -1;
+    float launchT0 = 0;
+    boolean launchFired = false, launchHold = false, splashed = false;
+    float flare = 0;                              // galaxy flare after a launch
+    float galYaw = 0.4f, galPitch = 0.15f;
+    int tintColor = 0xff8a7cff;
+    float tintAmt = 0;
+    // last frame's visible tiles (for picking): app index + model matrix; cyclopean eye
+    int visN = 0;
+    int[] visIdx = new int[256];
+    float[][] visModel = new float[256][16];
+    final float[] ce = {0, 0, 0.9f};
+    volatile boolean shot = false, debug = false;
+
+    // ripples on the water: x, y (metres on the glass), start time; strength
+    final float[] rip = new float[24], ripA = new float[8];
+    int ripNext = 0;
+    { for (int i = 0; i < 8; i++) rip[i * 3 + 2] = -99; }
+
+    void rippleM(float x, float y, float strength) {
+        synchronized (rip) {
+            int i = ripNext++ % 8;
+            rip[i * 3] = x; rip[i * 3 + 1] = y; rip[i * 3 + 2] = t; ripA[i] = strength;
+        }
+    }
+
+    /** Ripple at a window position given as fractions (x right, y down). */
+    void ripple(float fx, float fy, float strength) {
+        rippleM((fx - 0.5f) * lastW, (0.5f - fy) * lastH, strength);
+    }
+
+    // ---------------------------------------------------------------- shaders
+    static final String PT_VS =
+        "#version 300 es\n" +
+        "layout(location=0) in vec3 aPos; layout(location=1) in vec3 aCol;\n" +
+        "uniform mat4 uMVP, uModel; uniform vec3 uEye; uniform float uSize;\n" +
+        "out vec3 vC;\n" +
+        "void main(){ vec4 w = uModel*vec4(aPos,1.); gl_Position = uMVP*vec4(aPos,1.);\n" +
+        "  float d = max(distance(w.xyz, uEye), 0.05);\n" +
+        "  gl_PointSize = clamp(uSize/d, 1.5, 64.); vC = aCol; }\n";
+    static final String PT_FS =
+        "#version 300 es\nprecision mediump float; in vec3 vC; out vec4 o;\n" +
+        "uniform vec3 uTint; uniform float uTintAmt, uGain;\n" +
+        "void main(){ vec2 q = gl_PointCoord*2.-1.; float r = dot(q,q); if (r>1.) discard;\n" +
+        "  vec3 c = mix(vC, uTint*(0.4+length(vC)*0.6), uTintAmt);\n" +
+        "  float a = exp(-r*3.5); o = vec4(c*a*uGain, a); }\n";
+    static final String QUAD_VS =
+        "#version 300 es\nlayout(location=0) in vec2 aPos; out vec2 vUV;\n" +
+        "void main(){ vUV = aPos*0.5+0.5; gl_Position = vec4(aPos,0.,1.); }\n";
+    static final String OES_FS =
+        "#version 300 es\n#extension GL_OES_EGL_image_external_essl3 : require\n" +
+        "precision mediump float; uniform samplerExternalOES uCam; uniform mat4 uTexM;\n" +
+        "in vec2 vUV; out vec4 o;\n" +
+        "void main(){ o = vec4(texture(uCam, (uTexM*vec4(vUV,0.,1.)).xy).rgb, 1.); }\n";
+    static final String FROST_VS =
+        "#version 300 es\nlayout(location=0) in vec2 aPos; uniform mat4 uVP; uniform vec2 uHalf;\n" +
+        "out vec2 vWin; out vec2 vN;\n" +
+        "void main(){ vWin = aPos*uHalf; vN = aPos; gl_Position = uVP*vec4(vWin,0.,1.); }\n";
+    static final String FROST_FS =
+        "#version 300 es\nprecision highp float; precision highp int;\n" +
+        "in vec2 vWin; in vec2 vN; out vec4 o;\n" +
+        "uniform sampler2D uBlur; uniform float uHasCam, uSceneDepth, uTime, uFrost, uRim;\n" +
+        "uniform vec3 uWinO, uWinR, uWinU, uWinN, uEye, uCamHead, uLensT; uniform mat3 uHeadInv, uLensR; uniform vec4 uIntr;\n" +
+        "uniform float uTexOn, uBlurMin, uBlurMax, uBlurScale, uBlurShow, uWater, uRefr, uRipN, uWaterBlur, uBevel; uniform vec2 uHalf; uniform vec3 uRip[8]; uniform float uRipA[8];\n" +
+        // integer hash (the sin() hash lost precision on Adreno -> long straight diagonal seams)
+        "float h1(vec2 p){ uvec2 q = uvec2(ivec2(p) + 32768); uint h = q.x*1597334677u ^ q.y*3812015801u;\n" +
+        "  h ^= h >> 16; h *= 2246822519u; h ^= h >> 13; h *= 3266489917u; h ^= h >> 16; return float(h) * (1./4294967296.); }\n" +
+        "float vn(vec2 p){ vec2 i=floor(p), f=fract(p); vec2 u=f*f*f*(f*(f*6.-15.)+10.);\n" +
+        "  return mix(mix(h1(i),h1(i+vec2(1,0)),u.x), mix(h1(i+vec2(0,1)),h1(i+vec2(1,1)),u.x), u.y); }\n" +
+        // hammered glass: ~2 cm dimples + finer ripple, in metres on the glass
+        "const mat2 RA = mat2(0.80,0.60,-0.60,0.80), RB = mat2(0.28,-0.96,0.96,0.28);\n" +
+        "float hgt(vec2 q){ return vn(q*55.)*0.65 + vn(RA*q*140.+7.3)*0.27 + vn(RB*q*380.+2.1)*0.08; }\n" +
+        "float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233)))*43758.5453); }\n" +
+        // moving water: height in METRES on the glass (wave trains + drifting noise + tap ripples)
+        "float wh(vec2 q){ float T = uTime;\n" +
+        "  float h = 0.75*(0.0006*sin(dot(q, vec2(0.94,0.34))*90. - T*2.1)\n" +   // gentle, slow swell
+        "          + 0.0005*sin(dot(q, vec2(-0.55,0.83))*130. - T*2.5)\n" +
+        "          + 0.0003*sin(dot(q, vec2(0.20,-0.98))*210. - T*3.2)\n" +
+        "          + 0.0010*(vn(q*35. + vec2(T*0.32, T*0.12)) - 0.5) + 0.0004*(vn(RA*q*80. - vec2(T*0.2, T*0.44)) - 0.5));\n" +
+        "  for (int i = 0; i < 8; i++) { if (float(i) >= uRipN) break;\n" +
+        "    float a = T - uRip[i].z; if (a < 0. || a > 10.) continue;\n" +
+        "    float r = length(q - uRip[i].xy), x = r - 0.10*a, sg = 0.03 + 0.035*a;\n" +   // ring front 10 cm/s, wide packet
+        "    h += 0.0019 * uRipA[i] * exp(-x*x/(sg*sg)) * exp(-a*0.45) / (1. + r*5.) * sin(x*170.); }\n" +
+        "  return h; }\n" +
+        // blur ("roughness") map: soft patches of smooth vs frosted glass, uBlurScale m across, 0..1
+        "float bmap(vec2 q){ q /= uBlurScale; float n = vn(q+3.7)*0.62 + vn(RA*q*2.7+1.3)*0.28 + vn(RB*q*7.3+5.9)*0.10;\n" +
+        "  return smoothstep(0.30, 0.70, n); }\n" +
+        // variable blur: mip level from the map, 8 rotated disc taps at that level so it stays smooth
+        "vec3 blurAt(vec2 uv, float lod, vec2 fc){\n" +
+        "  float r = exp2(lod) * 0.9 / 1024.; float a0 = hash(fc)*6.2832; vec3 c = textureLod(uBlur, uv, lod).rgb;\n" +
+        "  for (int i = 0; i < 8; i++) { float a = a0 + float(i)*2.39996; float rr = r*sqrt((float(i)+0.5)/8.);\n" +
+        "    c += textureLod(uBlur, clamp(uv + vec2(cos(a),sin(a))*rr, 0.005, 0.995), lod).rgb; }\n" +
+        "  return c/9.; }\n" +
+        // ray from the eye through glass point P along dir -> camera texture uv (x < 0 if behind the camera)
+        "vec2 proj(vec3 P, vec3 dir){ vec3 Q = uSceneDepth > 0. ? uEye + normalize(dir)*uSceneDepth : P;\n" +
+        "  vec3 pc = uLensR*(uHeadInv*(Q - uCamHead) - uLensT); if (pc.z <= 0.05) return vec2(-1.);\n" +
+        "  vec2 uv = vec2(uIntr.x*pc.x/pc.z + uIntr.z, uIntr.y*pc.y/pc.z + uIntr.w);\n" +
+        "  return clamp(vec2(uv.x, 1.-uv.y), 0.01, 0.99); }\n" +
+        "void main(){\n" +
+        "  vec3 col = vec3(0.10,0.11,0.16); float spec = 0.;\n" +
+        "  float rough = uWater > 0.5 ? 0. : bmap(vWin) * uTexOn;\n" +   // water: no blur map, clear
+        "  if (uHasCam > 0.5) {\n" +
+        "    vec3 P = uWinO + uWinR*vWin.x + uWinU*vWin.y;\n" +             // point on the glass (world)
+        "    const float e = 0.0012;\n" +
+        "    vec2 g = vec2(hgt(vWin+vec2(e,0.)) - hgt(vWin-vec2(e,0.)), hgt(vWin+vec2(0.,e)) - hgt(vWin-vec2(0.,e))) * uTexOn;\n" +
+        "    vec3 d = normalize(P - uEye) + (uWinR*g.x + uWinU*g.y) * 0.03;\n" + // the bumps bend the ray
+        "    vec3 Nn = normalize(uWinN - (uWinR*g.x + uWinU*g.y) * 1.6);\n" +
+        "    float shin = mix(120., 30., rough), sAmt = mix(0.22, 0.10, rough);\n" +
+        "    if (uWater > 0.5) {\n" +                                      // water: real slope bends the ray
+        "      const float w = 0.0015;\n" +
+        "      vec2 sl = vec2(wh(vWin+vec2(w,0.)) - wh(vWin-vec2(w,0.)), wh(vWin+vec2(0.,w)) - wh(vWin-vec2(0.,w))) / (2.*w) * uTexOn;\n" +
+        "      d = normalize(P - uEye) + (uWinR*sl.x + uWinU*sl.y) * uRefr;\n" +
+        "      Nn = normalize(uWinN - (uWinR*sl.x + uWinU*sl.y) * 1.5);\n" +
+        "      shin = mix(220., 40., rough); sAmt = mix(0.30, 0.12, rough);\n" +
+        "    }\n" +
+        // crystal bevel: two flat cut facets around the edge (steep outer, shallow inner), mitred corners
+        "    float bev = 0., line = 0.; vec3 bend = vec3(0.);\n" +
+        "    vec2 ed = uHalf - abs(vWin); float dm = min(ed.x, ed.y);\n" +
+        "    if (uBevel > 0. && dm < uBevel) {\n" +
+        "      bev = 1.;\n" +
+        // inner: flat facet (hard ridge where it meets the water). outer: rounded bullnose whose slope
+        // starts at the facet's (no crease) and rolls over toward the edge
+        "      float ro = uBevel*0.45, u = clamp((ro - dm)/ro, 0., 1.);\n" +
+        "      float s = dm < ro ? tan(mix(0.398, 1.25, u)) : 0.42;\n" +
+        "      vec2 dir = ed.x < ed.y ? vec2(sign(vWin.x), 0.) : vec2(0., sign(vWin.y));\n" +
+        "      vec2 bs = -dir * s;\n" +                                         // falls away outward
+        "      bend = -(uWinR*dir.x + uWinU*dir.y) * min(s, 1.0) * 0.17;\n" +   // refraction capped: stays in the camera view
+        "      d = normalize(P - uEye) + bend;\n" +
+        "      Nn = normalize(uWinN - (uWinR*bs.x + uWinU*bs.y));\n" +
+        "      shin = 400.; sAmt = 0.6;\n" +
+        "      float lw = 0.0006;\n" +                                       // crisp ridge lines
+        "      line = max(1. - smoothstep(0., lw, abs(dm - uBevel)),\n" +                    // the hard inner edge
+        "                 (1. - smoothstep(0., lw, abs(ed.x - ed.y))) * (dm < ro ? 0.4 : 1.));\n" + // corner seams
+        "      line += u*u*0.15;\n" +                                                          // rounded rim catches light
+        "    }\n" +
+        "    vec3 L = normalize(uWinU*0.65 - uWinR*0.35 + uWinN*0.7);\n" +
+        "    vec3 V = normalize(uEye - P);\n" +
+        "    spec = pow(max(dot(Nn, normalize(L+V)), 0.), shin) * sAmt * uTexOn;\n" +
+        "    vec2 tuv = proj(P, d);\n" +
+        "    if (bev > 0.5) {\n" +                                          // prism: R/G/B bend slightly differently
+        "      vec3 d0 = d - bend;\n" +
+        "      vec2 ur = proj(P, d0 + bend*0.93), ub = proj(P, d0 + bend*1.07);\n" +
+        "      float lod = uWater > 0.5 ? uWaterBlur : 0.5;\n" +
+        "      if (tuv.x >= 0. && ur.x >= 0. && ub.x >= 0.)\n" +
+        "        col = vec3(textureLod(uBlur, ur, lod).r, textureLod(uBlur, tuv, lod).g, textureLod(uBlur, ub, lod).b);\n" +
+        "      col = col*1.06 + vec3(0.015, 0.02, 0.03) + line*0.28;\n" +
+        "    } else if (tuv.x >= 0.) {\n" +
+        "      col = uTexOn < 0.5 ? texture(uBlur, tuv).rgb\n" +
+        "          : blurAt(tuv, uWater > 0.5 ? uWaterBlur : mix(uBlurMin, uBlurMax, rough), gl_FragCoord.xy);\n" +
+        "    }\n" +
+        "  }\n" +
+        "  if (uFrost > 0.5) {\n" +
+        "  col = mix(col, vec3(0.82,0.87,0.95), mix(0.04, 0.12, rough)) * 0.9;\n" +   // rougher = milkier            // light milky haze
+        "  col += (hash(gl_FragCoord.xy + floor(uTime*24.)) - 0.5) * 0.015;\n" + // fine grain
+        "  float e = max(abs(vN.x), abs(vN.y));\n" +
+        "  col += smoothstep(0.93, 1.0, e) * 0.10 * uRim;\n" +
+        "  }\n" +                          // bright glass edge
+        "  col += spec;\n" +
+        "  if (uBlurShow > 0.5) col = mix(col, vec3(rough, 0.2, 1.-rough), 0.5);\n" +   // debug: show the map
+        "  o = vec4(col, 1.); }\n";
+
+    static final String TILE_VS =
+        "#version 300 es\n" +
+        "layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNrm; layout(location=2) in vec2 aUV;\n" +
+        "uniform mat4 uMVP, uModel;\n" +
+        "out vec3 vW; out vec3 vN; out vec2 vUV; out float vFront;\n" +
+        "void main(){ vec4 w = uModel*vec4(aPos,1.); vW = w.xyz; vN = mat3(uModel)*aNrm; vUV = aUV;\n" +
+        "  vFront = aNrm.z; gl_Position = uMVP*vec4(aPos,1.); }\n";
+    static final String TILE_FS =
+        "#version 300 es\nprecision highp float;\n" +
+        "in vec3 vW; in vec3 vN; in vec2 vUV; in float vFront; out vec4 o;\n" +
+        "uniform sampler2D uAtlas, uCam; uniform vec4 uCell; uniform vec3 uEye, uColor;\n" +
+        "uniform float uTime, uHover, uHasCam, uAlpha;\n" +
+        "void main(){\n" +
+        "  vec3 n = normalize(vN); vec3 V = normalize(uEye - vW);\n" +
+        "  float depth = -vW.z;\n" +                                   // below the water surface (the glass)
+        "  float sub = clamp(depth/0.035, 0., 1.);\n" +
+        "  vec2 uv = vUV;\n" +
+        "  if (depth > 0.) uv += vec2(sin(vW.y*190. + uTime*2.7), cos(vW.x*170. + uTime*2.3)) * 0.010 * sub;\n" +
+        "  bool front = vFront > 0.99;\n" +
+        "  vec3 face = texture(uAtlas, uCell.xy + clamp(uv, 0.002, 0.998)*uCell.zw).rgb;\n" +
+        "  vec3 L = normalize(vec3(-0.35, 0.65, 0.7));\n" +
+        "  float diff = max(dot(n, L), 0.);\n" +
+        "  float spec = pow(max(dot(n, normalize(L+V)), 0.), front ? 70. : 160.);\n" +
+        "  float fres = pow(1. - max(dot(n, V), 0.), 3.);\n" +
+        "  vec3 c = front ? face*(0.86 + 0.2*diff) : uColor*(0.25 + 0.55*diff) + vec3(0.06,0.08,0.1);\n" +
+        // crystal edges: the bevel + sides catch the light and a smear of the room (camera matcap)
+        "  if (!front && uHasCam > 0.5) c += texture(uCam, clamp(0.5 + n.xy*0.42, 0.02, 0.98)).rgb * 0.35;\n" +
+        "  c += spec*(front ? 0.18 : 0.7) + fres*mix(uColor, vec3(1.), 0.5)*0.35;\n" +
+        "  c += uHover * (0.07 + fres*0.6) * mix(uColor, vec3(1.), 0.35);\n" +
+        // underwater: bluer, darker, caustic shimmer, then gone
+        // classic iterated caustic network (organic, no grid)
+        "  vec2 cp = mod(vW.xy*95., 6.2832) - 250.; vec2 ci = cp; float cc = 1.;\n" +
+        "  for (int k = 0; k < 4; k++) { float tt = uTime*0.45*(1. - 3.5/float(k+1));\n" +
+        "    ci = cp + vec2(cos(tt - ci.x) + sin(tt + ci.y), sin(tt - ci.y) + cos(tt + ci.x));\n" +
+        "    cc += 1./length(vec2(cp.x/(sin(ci.x + tt)/0.005), cp.y/(cos(ci.y + tt)/0.005))); }\n" +
+        "  cc = 1.17 - pow(cc/4., 1.4); float caus = clamp(pow(abs(cc), 8.), 0., 1.5);\n" +
+        "  c = mix(c, c*vec3(0.45,0.78,0.9) + vec3(0.02,0.07,0.09) + caus*vec3(0.25,0.4,0.45), sub);\n" +
+        "  float a = (1. - smoothstep(0.015, 0.085, depth)) * uAlpha;\n" +
+        "  c += exp(-abs(vW.z)*1100.)*0.45;\n" +                       // bright meniscus where it breaks the surface
+        "  o = vec4(c*a, a); }\n";
+
+    static int shader(int type, String src) {
+        int s = GLES30.glCreateShader(type);
+        GLES30.glShaderSource(s, src);
+        GLES30.glCompileShader(s);
+        int[] ok = new int[1];
+        GLES30.glGetShaderiv(s, GLES30.GL_COMPILE_STATUS, ok, 0);
+        if (ok[0] == 0) Log.e(TAG, "shader: " + GLES30.glGetShaderInfoLog(s));
+        return s;
+    }
+
+    static int program(String vs, String fs) {
+        int p = GLES30.glCreateProgram();
+        GLES30.glAttachShader(p, shader(GLES30.GL_VERTEX_SHADER, vs));
+        GLES30.glAttachShader(p, shader(GLES30.GL_FRAGMENT_SHADER, fs));
+        GLES30.glLinkProgram(p);
+        int[] ok = new int[1];
+        GLES30.glGetProgramiv(p, GLES30.GL_LINK_STATUS, ok, 0);
+        if (ok[0] == 0) Log.e(TAG, "link: " + GLES30.glGetProgramInfoLog(p));
+        return p;
+    }
+
+    // ---------------------------------------------------------------- meshes
+    static class Mesh {
+        int vao, count;
+        Mesh(float[] data, int fpv) {
+            count = data.length / fpv;
+            FloatBuffer fb = ByteBuffer.allocateDirect(data.length * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
+            fb.put(data).position(0);
+            int[] id = new int[2];
+            GLES30.glGenVertexArrays(1, id, 0);
+            GLES30.glGenBuffers(1, id, 1);
+            vao = id[0];
+            GLES30.glBindVertexArray(vao);
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, id[1]);
+            GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, data.length * 4, fb, GLES30.GL_STATIC_DRAW);
+            if (fpv == 2) {
+                GLES30.glEnableVertexAttribArray(0);
+                GLES30.glVertexAttribPointer(0, 2, GLES30.GL_FLOAT, false, 8, 0);
+            } else {
+                GLES30.glEnableVertexAttribArray(0);
+                GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, fpv * 4, 0);
+                GLES30.glEnableVertexAttribArray(1);
+                GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, fpv * 4, 12);
+                if (fpv == 8) {
+                    GLES30.glEnableVertexAttribArray(2);
+                    GLES30.glVertexAttribPointer(2, 2, GLES30.GL_FLOAT, false, 32, 24);
+                }
+            }
+            GLES30.glBindVertexArray(0);
+        }
+        void draw() { GLES30.glBindVertexArray(vao); GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, count); }
+    }
+
+    /**
+     * Unit tile (-0.5..0.5, front face at z = 0, extruded back to -d): rounded corners (radius r),
+     * a 45 degree crystal chamfer of width b around the face, straight sides. pos, normal, uv.
+     * Sides first and the face last, so blending draws the face over its own edges.
+     */
+    static float[] tileMesh(float r, float b, float d, int seg) {
+        ArrayList<float[]> fr = new ArrayList<>(), ou = new ArrayList<>();   // {x, y, nx, ny}
+        float c = 0.5f - r;
+        float[][] cc = {{c, -c}, {c, c}, {-c, c}, {-c, -c}};
+        for (int k = 0; k < 4; k++) for (int s = 0; s <= seg; s++) {
+            double a = Math.PI / 2 * (k - 1) + Math.PI / 2 * s / seg;
+            float nx = (float) Math.cos(a), ny = (float) Math.sin(a);
+            fr.add(new float[]{cc[k][0] + (r - b) * nx, cc[k][1] + (r - b) * ny, nx, ny});
+            ou.add(new float[]{cc[k][0] + r * nx, cc[k][1] + r * ny, nx, ny});
+        }
+        ArrayList<Float> o = new ArrayList<>();
+        int n = fr.size();
+        float k = (float) Math.sqrt(0.5);
+        for (int i = 0; i < n; i++) {   // sides
+            float[] a = ou.get(i), bb = ou.get((i + 1) % n);
+            float[][] q = {{a[0], a[1], -b, a[2], a[3], 0}, {bb[0], bb[1], -b, bb[2], bb[3], 0},
+                           {bb[0], bb[1], -d, bb[2], bb[3], 0}, {a[0], a[1], -d, a[2], a[3], 0}};
+            quad(o, q);
+        }
+        for (int i = 0; i < n; i++) {   // chamfer
+            float[] a = fr.get(i), bb = fr.get((i + 1) % n), A = ou.get(i), B = ou.get((i + 1) % n);
+            float[][] q = {{a[0], a[1], 0, a[2] * k, a[3] * k, k}, {bb[0], bb[1], 0, bb[2] * k, bb[3] * k, k},
+                           {B[0], B[1], -b, B[2] * k, B[3] * k, k}, {A[0], A[1], -b, A[2] * k, A[3] * k, k}};
+            quad(o, q);
+        }
+        for (int i = 0; i < n; i++) {   // face (fan)
+            float[] a = fr.get(i), bb = fr.get((i + 1) % n);
+            vert(o, 0, 0, 0, 0, 0, 1); vert(o, a[0], a[1], 0, 0, 0, 1); vert(o, bb[0], bb[1], 0, 0, 0, 1);
+        }
+        float[] out = new float[o.size()];
+        for (int i = 0; i < out.length; i++) out[i] = o.get(i);
+        return out;
+    }
+
+    static void vert(ArrayList<Float> o, float x, float y, float z, float nx, float ny, float nz) {
+        o.add(x); o.add(y); o.add(z); o.add(nx); o.add(ny); o.add(nz); o.add(x + 0.5f); o.add(0.5f - y);
+    }
+
+    static void quad(ArrayList<Float> o, float[][] q) {
+        for (int i : new int[]{0, 1, 2, 0, 2, 3}) vert(o, q[i][0], q[i][1], q[i][2], q[i][3], q[i][4], q[i][5]);
+    }
+
+    /** Globular cluster: dense hot core, swirling arms, a faint halo. pos+colour per point. */
+    static float[] clusterMesh(int n) {
+        java.util.Random rnd = new java.util.Random(7);
+        float[] o = new float[n * 6];
+        for (int i = 0; i < n; i++) {
+            float x, y, z;
+            int kind = i % 10;
+            if (kind < 5) {                      // core: gaussian ball
+                x = (float) rnd.nextGaussian() * .18f; y = (float) rnd.nextGaussian() * .18f; z = (float) rnd.nextGaussian() * .18f;
+            } else if (kind < 9) {               // two spiral arms in a tilted disc
+                float r = (float) Math.pow(rnd.nextFloat(), 0.7) * .95f + .1f;
+                float a = (kind % 2) * (float) Math.PI + r * 5.5f + (float) rnd.nextGaussian() * .25f;
+                x = (float) Math.cos(a) * r; z = (float) Math.sin(a) * r;
+                y = (float) rnd.nextGaussian() * .04f * (1.2f - r);
+            } else {                             // halo
+                double u = rnd.nextDouble() * 2 - 1, th = rnd.nextDouble() * Math.PI * 2;
+                float r = .4f + rnd.nextFloat() * .9f, sq = (float) Math.sqrt(1 - u * u);
+                x = r * sq * (float) Math.cos(th); y = r * (float) u; z = r * sq * (float) Math.sin(th);
+            }
+            float d = (float) Math.sqrt(x * x + y * y + z * z);
+            float h = Math.min(1f, d / 1.0f);
+            // hot white-pink core -> magenta -> cyan-blue edge
+            float cr = 1.0f - .55f * h, cg = .85f - .6f * h + .35f * h * h, cb = .9f + .1f * h;
+            float b = .55f + .45f * rnd.nextFloat();
+            o[i * 6] = x; o[i * 6 + 1] = y; o[i * 6 + 2] = z;
+            o[i * 6 + 3] = cr * b; o[i * 6 + 4] = cg * b; o[i * 6 + 5] = cb * b;
+        }
+        return o;
+    }
+
+
+    // ---------------------------------------------------------------- head pose
+    static float[] qrot(float[] q, int o, float x, float y, float z) {
+        float qx = q[o], qy = q[o + 1], qz = q[o + 2], qw = q[o + 3];
+        float tx = 2 * (qy * z - qz * y), ty = 2 * (qz * x - qx * z), tz = 2 * (qx * y - qy * x);
+        return new float[]{x + qw * tx + (qy * tz - qz * ty), y + qw * ty + (qz * tx - qx * tz), z + qw * tz + (qx * ty - qy * tx)};
+    }
+
+    static float[] qmat(float[] q, int o) {
+        float x = q[o], y = q[o + 1], z = q[o + 2], w = q[o + 3];
+        return new float[]{1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w),
+                           2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w),
+                           2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)};
+    }
+
+    /** Eye positions in window coordinates, locked to the real panel (stationary space), or null. */
+    float[][] trackedEyes() {
+        int f = HeadTracker.get(pose);
+        if ((f & 192) == 192) {   // Meta's window poses live in the STATIONARY space
+            System.arraycopy(pose, 21, pose, 7, 7);
+            f = (f & ~12) | 12;
+        }
+        lastFlags = f;
+        if (!(haveReal && (f & 12) == 12)) { headInfo = "head: no pose (flags " + f + ", window " + haveReal + ")"; return null; }
+        float[] q = {realWin[3], realWin[4], realWin[5], realWin[6]};
+        float[] R = qrot(q, 0, 1, 0, 0), U = qrot(q, 0, 0, 1, 0), N = qrot(q, 0, 0, 0, 1);
+        float[] rt = qrot(pose, 7, 1, 0, 0);
+        float[][] eyes = new float[2][];
+        for (int e = 0; e < 2; e++) {
+            float s = (e == 0 ? -1 : 1) * ipd / 2;
+            float px = pose[11] + rt[0] * s - realWin[0], py = pose[12] + rt[1] * s - realWin[1],
+                  pz = pose[13] + rt[2] * s - realWin[2];
+            eyes[e] = new float[]{px * R[0] + py * R[1] + pz * R[2], px * U[0] + py * U[1] + pz * U[2],
+                                  Math.max(0.05f, px * N[0] + py * N[1] + pz * N[2])};
+        }
+        widthM = realW;
+        headInfo = String.format("panel %.2fx%.2f m, head (%.2f, %.2f, %.2f)", realW, realH,
+                (eyes[0][0] + eyes[1][0]) / 2, (eyes[0][1] + eyes[1][1]) / 2, (eyes[0][2] + eyes[1][2]) / 2);
+        return eyes;
+    }
+
+    // ---------------------------------------------------------------- lifecycle
+    @Override
+    public void onSurfaceCreated(GL10 unused, EGLConfig cfg) {
+        ptProg = program(PT_VS, PT_FS);
+        oesProg = program(QUAD_VS, OES_FS);
+        frostProg = program(FROST_VS, FROST_FS);
+        tileProg = program(TILE_VS, TILE_FS);
+        int[] id = new int[1];
+        GLES30.glGenTextures(1, id, 0);
+        oesTex = id[0];
+        GLES30.glBindTexture(0x8D65, oesTex);
+        GLES30.glTexParameteri(0x8D65, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR);
+        GLES30.glTexParameteri(0x8D65, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR);
+        int[] cf = new int[1], ct = new int[1];
+        GLES30.glGenFramebuffers(1, cf, 0); GLES30.glGenTextures(1, ct, 0);
+        clearFbo = cf[0]; clearTex = ct[0];
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, clearTex);
+        GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, CLEAR_RES, CLEAR_RES, 0,
+                GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null);
+        GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D);
+        texParams(GLES30.GL_LINEAR_MIPMAP_LINEAR);
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, clearFbo);
+        GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, clearTex, 0);
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0);
+        if (cam != null) cam.stop();
+        cam = new CamFeed(oesTex);
+        camValid = false;
+        if (act != null && act.resumed) act.runOnUiThread(() -> cam.start(act));
+        particles = new Mesh(clusterMesh(6000), 6);
+        quad = new Mesh(new float[]{-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1}, 2);
+        tile = new Mesh(tileMesh(0.14f, 0.04f, 0.11f, 6), 8);
+        atlas = new int[0];
+        if (apps != null && pending == null) pending = apps;   // context lost: upload the atlas again
+        apps = null;
+        riseT0 = t;
+    }
+
+    static void texParams(int minFilter) {
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, minFilter);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE);
+    }
+
+    @Override
+    public void onSurfaceChanged(GL10 unused, int width, int height) { w = width; h = height; }
+
+    void takeApps() {
+        Apps a = pending;
+        if (a == null) return;
+        pending = null;
+        if (atlas.length > 0) GLES30.glDeleteTextures(atlas.length, atlas, 0);
+        atlas = new int[a.pages.size()];
+        GLES30.glGenTextures(atlas.length, atlas, 0);
+        for (int i = 0; i < atlas.length; i++) {
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, atlas[i]);
+            GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, a.pages.get(i), 0);
+            GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D);
+            texParams(GLES30.GL_LINEAR_MIPMAP_LINEAR);
+        }
+        boolean first = apps == null || apps.list.size() != a.list.size();
+        apps = a;
+        int n = a.list.size();
+        if (hoverAmt.length != n) { hoverAmt = new float[n]; pressAmt = new float[n]; }
+        hovered = -1; pressed = -1;
+        if (first && !scrollInit) riseT0 = t;
+    }
+
+    /** Back from a launched app (or freshly shown): everything rises out of the water again. */
+    void resurface() {
+        launching = -1; launchFired = false; launchHold = false;
+        riseT0 = t;
+        flare = Math.max(flare, 0.5f);
+    }
+
+    // ---------------------------------------------------------------- input (GL thread)
+    void dragBy(float fy) {    // fy = fraction of the panel height, + = finger moved down
+        float d = -fy * lastH / pitch;
+        scroll += d;
+        dragVel = dragVel * 0.6f + (d / Math.max(1e-3f, curDt)) * 0.4f;
+    }
+
+    void dragEnd() { dragging = false; vel = Math.max(-25, Math.min(25, dragVel)); dragVel = 0; }
+
+    void wheel(float d) { vel = Math.max(-14, Math.min(14, vel - d * 3.2f)); }
+
+    /** Index of the app tile under a window point (fractions), as seen from the centre eye, or -1. */
+    int pick(float fx, float fy) {
+        float gx = (fx - 0.5f) * lastW, gy = (0.5f - fy) * lastH;
+        float[] inv = new float[16], o = new float[4], d = new float[4];
+        int best = -1;
+        float bestT = Float.MAX_VALUE;
+        for (int k = 0; k < visN; k++) {
+            if (!Matrix.invertM(inv, 0, visModel[k], 0)) continue;
+            Matrix.multiplyMV(o, 0, inv, 0, new float[]{ce[0], ce[1], ce[2], 1}, 0);
+            Matrix.multiplyMV(d, 0, inv, 0, new float[]{gx - ce[0], gy - ce[1], -ce[2], 0}, 0);
+            if (Math.abs(d[2]) < 1e-7f) continue;
+            float tt = -o[2] / d[2];
+            if (tt <= 0) continue;
+            float hx = o[0] + tt * d[0], hy = o[1] + tt * d[1];
+            if (Math.abs(hx) <= 0.5f && Math.abs(hy) <= 0.5f && tt < bestT) { bestT = tt; best = visIdx[k]; }
+        }
+        return best;
+    }
+
+    void press(float fx, float fy) {
+        pressed = launching >= 0 ? -1 : pick(fx, fy);
+        if (pressed < 0) ripple(fx, fy, 1f);   // tap the open water
+    }
+
+    void release(boolean tap) {
+        if (tap && pressed >= 0 && launching < 0) startLaunch(pressed);
+        pressed = -1;
+    }
+
+    void startLaunch(int i) {
+        launching = i; launchT0 = t; launchFired = false; splashed = false;
+        tintColor = apps.list.get(i).color;
+    }
+
+    // ---------------------------------------------------------------- frame
+    float curDt = 0.016f;
+
+    @Override
+    public void onDrawFrame(GL10 unused) {
+        long ns = System.nanoTime();
+        float dt = lastNs == 0 ? 0.016f : Math.min(0.1f, (ns - lastNs) / 1e9f);
+        lastNs = ns;
+        curDt = dt;
+        t = (SystemClock.uptimeMillis() - start) / 1000f;
+        takeApps();
+        int[] q = new int[1];
+        android.opengl.EGLDisplay dpy = EGL14.eglGetCurrentDisplay();
+        android.opengl.EGLSurface sur = EGL14.eglGetCurrentSurface(EGL14.EGL_DRAW);
+        if (EGL14.eglQuerySurface(dpy, sur, EGL14.EGL_WIDTH, q, 0)) bw = q[0];
+        if (EGL14.eglQuerySurface(dpy, sur, EGL14.EGL_HEIGHT, q, 0)) bh = q[0];
+
+        updateCamera();
+        float[][] eyes = trackedEyes();
+        if (eyes == null) eyes = new float[][]{{-ipd / 2, 0, dist}, {ipd / 2, 0, dist}};
+        for (int k = 0; k < 3; k++) ce[k] = (eyes[0][k] + eyes[1][k]) / 2;
+        float eyeW = (bw >= 2 * w - 2) ? bw / 2f : bw;
+        lastW = widthM; lastH = widthM * bh / eyeW;
+        layout(lastW, lastH);
+        animate(dt);
+
+        GLES30.glViewport(0, 0, bw, bh);
+        GLES30.glClearColor(0, 0, 0, 1);
+        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT | GLES30.GL_DEPTH_BUFFER_BIT);
+        GLES30.glDisable(GLES30.GL_CULL_FACE);
+        for (int eye = 0; eye < 2; eye++) {
+            GLES30.glViewport(eye * (bw / 2), 0, bw / 2, bh);
+            float[] e = eyes[eye];
+            drawEye(e[0], e[1], e[2], lastW, lastH, eye == 0);
+        }
+        if (shot) { shot = false; saveShot(); }
+    }
+
+    /** Grid + drum geometry from the panel size (tiles scale with the window so they always fit). */
+    void layout(float W, float H) {
+        int n = apps == null ? 0 : apps.list.size();
+        float margin = 0.02f + 0.03f * W;                 // keep clear of the 2 cm bevel
+        float aspect = W / H;
+        cols = Math.max(3, Math.min(8, Math.round(aspect * 3.1f)));
+        pitch = (W - 2 * margin) / cols;
+        size = pitch * 0.74f;
+        pop = size * 0.2f;
+        drumR = Math.max(H * 0.8f, pitch * 2.5f);
+        rows = (n + cols - 1) / cols;
+        float vh = Math.max(0, (H / 2 - margin - size / 2) / pitch);
+        lo = Math.min(vh, (rows - 1) / 2f);
+        hi = Math.max(rows - 1 - vh, (rows - 1) / 2f);
+        if (!scrollInit && n > 0) { scroll = lo; scrollInit = true; }
+    }
+
+    void animate(float dt) {
+        if (!dragging) {
+            scroll += vel * dt;
+            vel *= (float) Math.exp(-dt * 3.0f);
+            if (scroll < lo || scroll > hi) {                 // rubber band
+                float tgt = scroll < lo ? lo : hi;
+                scroll += (tgt - scroll) * (1 - (float) Math.exp(-dt * 10));
+                vel *= (float) Math.exp(-dt * 8);
+            } else if (Math.abs(vel) < 1.2f) {                // settle on a row
+                float tgt = Math.max(lo, Math.min(hi, Math.round(scroll - lo) + lo));
+                scroll += (tgt - scroll) * (1 - (float) Math.exp(-dt * 7));
+                vel *= (float) Math.exp(-dt * 6);
+            }
+        }
+        float spin = dragging ? dragVel : vel;
+        galYaw += dt * (0.12f + spin * 0.35f + flare * 2.5f);
+        flare *= (float) Math.exp(-dt * 1.4f);
+        // hover follows the pointer
+        int hv = -1;
+        if (!dragging && hoverFx >= 0 && launching < 0) hv = pick(hoverFx, hoverFy);
+        if (hv != hovered) {
+            hovered = hv;
+            if (hv >= 0 && apps != null) {
+                tintColor = apps.list.get(hv).color;
+                float[] c = tileCentre(hv);
+                if (c != null) rippleM(c[0], c[1], 0.35f);   // a little ring where it lifts
+            }
+        }
+        for (int i = 0; i < hoverAmt.length; i++) {
+            hoverAmt[i] += ((i == hovered ? 1 : 0) - hoverAmt[i]) * (1 - (float) Math.exp(-dt * 12));
+            pressAmt[i] += ((i == pressed ? 1 : 0) - pressAmt[i]) * (1 - (float) Math.exp(-dt * 18));
+        }
+        tintAmt += ((hovered >= 0 || launching >= 0 ? 1 : 0) - tintAmt) * (1 - (float) Math.exp(-dt * 3));
+        if (launching >= 0) {
+            float u = (t - launchT0) / 0.8f;
+            if (u > 0.22f && !splashed) {                      // it hits the water
+                splashed = true;
+                float[] c = tileCentre(launching);
+                if (c != null) { rippleM(c[0], c[1], 1.6f); rippleM(c[0] + 0.004f, c[1] - 0.003f, 0.9f); }
+                flare = 1;
+            }
+            if (u >= 1 && !launchFired && apps != null) {
+                launchFired = true; launchHold = true;
+                final Apps.App app = apps.list.get(launching);
+                act.runOnUiThread(() -> act.launch(app));
+            }
+        }
+    }
+
+    /** Where tile i would sit right now (centre, window metres), ignoring hover/press. */
+    float[] tileCentre(int i) {
+        for (int k = 0; k < visN; k++) if (visIdx[k] == i) return new float[]{visModel[k][12], visModel[k][13]};
+        return null;
+    }
+
+    final float[] proj = new float[16], view = new float[16], model = new float[16],
+            vp = new float[16], mvp = new float[16];
+
+    void drawEye(float ex, float ey, float ez, float W, float H, boolean recordVis) {
+        float n = 0.02f, f = 30f, k = n / ez;
+        Matrix.frustumM(proj, 0, (-W / 2 - ex) * k, (W / 2 - ex) * k, (-H / 2 - ey) * k, (H / 2 - ey) * k, n, f);
+        Matrix.setIdentityM(view, 0);
+        Matrix.translateM(view, 0, -ex, -ey, -ez);
+        Matrix.multiplyMM(vp, 0, proj, 0, view, 0);
+        drawWater(W, H, ex, ey, ez);
+        drawGalaxy(ex, ey, ez, H);
+        drawTiles(ex, ey, ez, W, H, recordVis);
+    }
+
+    // ---------------------------------------------------------------- tiles
+    void drawTiles(float ex, float ey, float ez, float W, float H, boolean recordVis) {
+        if (apps == null || atlas.length == 0) { if (recordVis) visN = 0; return; }
+        int n = apps.list.size();
+        float dth = pitch / drumR;
+        float maxTh = Math.min(1.3f, (H / 2 + pitch * 1.2f) / drumR);
+        // collect visible tiles, far first
+        ArrayList<float[]> draws = new ArrayList<>();   // {index, z, model...}
+        int vis = 0;
+        for (int i = 0; i < n; i++) {
+            int row = i / cols, col = i % cols;
+            float th = (scroll - row) * dth;
+            if (Math.abs(th) > maxTh) continue;
+            int inRow = Math.min(cols, n - row * cols);
+            float x = (col - (inRow - 1) / 2f) * pitch;
+            float y = drumR * (float) Math.sin(th);
+            float z = pop - drumR * (1 - (float) Math.cos(th));
+            // entrance: rise out of the water, staggered from the centre outwards
+            float delay = 0.05f * Math.abs(row - scroll) + 0.035f * Math.abs(col - (inRow - 1) / 2f);
+            float r = Math.max(0, Math.min(1, (t - riseT0 - delay) / 0.7f));
+            float e = r >= 1 ? 1 : 1 + 2.2f * (float) Math.pow(r - 1, 3) + 1.2f * (float) Math.pow(r - 1, 2);   // ease-out-back
+            z -= (1 - e) * 0.11f;
+            // floating: a gentle bob on the water
+            z += (float) Math.sin(t * 1.25f + i * 0.73f) * 0.0012f;
+            float tilt = (float) Math.sin(t * 0.9f + i * 1.7f) * 1.2f;
+            z += hoverAmt[i] * size * 0.18f - pressAmt[i] * size * 0.12f;
+            if (i == launching) {
+                float u = (t - launchT0) / 0.8f;
+                if (u < 0.22f) z += size * 0.22f * (float) Math.sin(u / 0.22f * Math.PI / 2);   // little hop up...
+                else z += size * 0.22f - (float) Math.pow((u - 0.22f) / 0.78f, 1.6) * (0.12f + size * 0.22f);   // ...and dive
+                if (launchHold) z = -0.2f;
+            }
+            float sc = size * (1 + hoverAmt[i] * 0.06f);
+            float[] m = new float[16];
+            Matrix.setIdentityM(m, 0);
+            Matrix.translateM(m, 0, x, y, z);
+            Matrix.rotateM(m, 0, (float) Math.toDegrees(-th), 1, 0, 0);
+            Matrix.rotateM(m, 0, tilt, 0, 1, 0.3f);
+            Matrix.scaleM(m, 0, sc, sc, sc);
+            if (recordVis && vis < visIdx.length && z > -0.06f) { visIdx[vis] = i; System.arraycopy(m, 0, visModel[vis], 0, 16); vis++; }
+            if (z < -0.1f) continue;   // fully under: invisible
+            float[] d = new float[18];
+            d[0] = i; d[1] = z;
+            System.arraycopy(m, 0, d, 2, 16);
+            draws.add(d);
+        }
+        if (recordVis) visN = vis;
+        java.util.Collections.sort(draws, (a, b) -> Float.compare(a[1], b[1]));
+        GLES30.glUseProgram(tileProg);
+        int uMVP = GLES30.glGetUniformLocation(tileProg, "uMVP"), uModel = GLES30.glGetUniformLocation(tileProg, "uModel");
+        int uCell = GLES30.glGetUniformLocation(tileProg, "uCell"), uColor = GLES30.glGetUniformLocation(tileProg, "uColor");
+        int uHover = GLES30.glGetUniformLocation(tileProg, "uHover");
+        GLES30.glUniform3f(GLES30.glGetUniformLocation(tileProg, "uEye"), ex, ey, ez);
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(tileProg, "uTime"), t);
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(tileProg, "uAlpha"), 1);
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(tileProg, "uHasCam"), camValid ? 1 : 0);
+        GLES30.glUniform1i(GLES30.glGetUniformLocation(tileProg, "uAtlas"), 0);
+        GLES30.glUniform1i(GLES30.glGetUniformLocation(tileProg, "uCam"), 1);
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE1);
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, clearTex);
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0);
+        GLES30.glEnable(GLES30.GL_DEPTH_TEST);
+        GLES30.glDepthMask(true);
+        GLES30.glEnable(GLES30.GL_BLEND);
+        GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA);
+        float cs = (float) Apps.CELL / Apps.PAGE;
+        int boundPage = -1;
+        for (float[] d : draws) {
+            int i = (int) d[0];
+            Apps.App app = apps.list.get(i);
+            if (app.page != boundPage) { boundPage = app.page; GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, atlas[app.page]); }
+            System.arraycopy(d, 2, model, 0, 16);
+            Matrix.multiplyMM(mvp, 0, vp, 0, model, 0);
+            GLES30.glUniformMatrix4fv(uMVP, 1, false, mvp, 0);
+            GLES30.glUniformMatrix4fv(uModel, 1, false, model, 0);
+            GLES30.glUniform4f(uCell, (app.cell % Apps.PER_ROW) * cs, (app.cell / Apps.PER_ROW) * cs, cs, cs);
+            int c = app.color;
+            GLES30.glUniform3f(uColor, ((c >> 16) & 255) / 255f, ((c >> 8) & 255) / 255f, (c & 255) / 255f);
+            GLES30.glUniform1f(uHover, hoverAmt[i]);
+            tile.draw();
+        }
+        GLES30.glDisable(GLES30.GL_BLEND);
+    }
+
+    // ---------------------------------------------------------------- galaxy
+    void drawGalaxy(float ex, float ey, float ez, float H) {
+        Matrix.setIdentityM(model, 0);
+        Matrix.translateM(model, 0, 0, 0, -0.42f);
+        Matrix.rotateM(model, 0, (float) Math.toDegrees(galPitch) + 22, 1, 0, 0);
+        Matrix.rotateM(model, 0, (float) Math.toDegrees(galYaw), 0, 1, 0);
+        float s = 0.22f * (1 + flare * 0.12f);
+        Matrix.scaleM(model, 0, s, s, s);
+        Matrix.multiplyMM(mvp, 0, vp, 0, model, 0);
+        GLES30.glUseProgram(ptProg);
+        GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(ptProg, "uMVP"), 1, false, mvp, 0);
+        GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(ptProg, "uModel"), 1, false, model, 0);
+        GLES30.glUniform3f(GLES30.glGetUniformLocation(ptProg, "uEye"), ex, ey, ez);
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(ptProg, "uSize"), 0.0025f * bh * ez / H);
+        int c = tintColor;
+        GLES30.glUniform3f(GLES30.glGetUniformLocation(ptProg, "uTint"), ((c >> 16) & 255) / 255f, ((c >> 8) & 255) / 255f, (c & 255) / 255f);
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(ptProg, "uTintAmt"), tintAmt * 0.45f);
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(ptProg, "uGain"), 0.85f + flare * 0.9f);
+        GLES30.glEnable(GLES30.GL_BLEND);
+        GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE);
+        GLES30.glEnable(GLES30.GL_DEPTH_TEST);
+        GLES30.glDepthMask(false);
+        GLES30.glBindVertexArray(particles.vao);
+        GLES30.glDrawArrays(GLES30.GL_POINTS, 0, particles.count);
+        GLES30.glDepthMask(true);
+        GLES30.glDisable(GLES30.GL_BLEND);
+    }
+
+    // ---------------------------------------------------------------- water (Stereo Window's frost pass)
+    /** New camera frame -> clearTex + mips; the camera pose comes from the runtime at capture time. */
+    void updateCamera() {
+        if (cam == null || !cam.frameReady) return;
+        cam.frameReady = false;
+        try { cam.st.updateTexImage(); } catch (Throwable e) { return; }
+        cam.st.getTransformMatrix(texM);
+        long ts = cam.st.getTimestamp(), nNow = System.nanoTime(), rNow = SystemClock.elapsedRealtimeNanos();
+        long capture;
+        if (Math.abs(nNow - ts) < 1_000_000_000L) capture = ts;
+        else if (Math.abs(rNow - ts) < 1_000_000_000L) capture = ts - (rNow - nNow);
+        else capture = nNow - 45_000_000L;
+        frostHeadValid = HeadTracker.poseAt(capture, frostHead);
+        camTiming = String.format("cam age %.1f ms %s", (nNow - capture) / 1e6, frostHeadValid ? "(runtime pose)" : "(no pose)");
+        GLES30.glDisable(GLES30.GL_DEPTH_TEST);
+        GLES30.glDisable(GLES30.GL_BLEND);
+        GLES30.glViewport(0, 0, CLEAR_RES, CLEAR_RES);
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, clearFbo);
+        GLES30.glUseProgram(oesProg);
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0);
+        GLES30.glBindTexture(0x8D65, oesTex);
+        GLES30.glUniform1i(GLES30.glGetUniformLocation(oesProg, "uCam"), 0);
+        GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(oesProg, "uTexM"), 1, false, texM, 0);
+        quad.draw();
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, clearTex);
+        GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D);
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0);
+        camValid = true;
+    }
+
+    void drawWater(float W, float H, float ex, float ey, float ez) {
+        GLES30.glDisable(GLES30.GL_DEPTH_TEST);
+        GLES30.glDepthMask(false);
+        GLES30.glUseProgram(frostProg);
+        int p = frostProg;
+        GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(p, "uVP"), 1, false, vp, 0);
+        GLES30.glUniform2f(GLES30.glGetUniformLocation(p, "uHalf"), W / 2, H / 2);
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uTime"), t);
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uFrost"), 1);
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uRim"), 0);
+        boolean ok = camValid && haveReal && (lastFlags & 12) == 12;
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uHasCam"), ok ? 1 : 0);
+        if (ok) {
+            float[] q = {realWin[3], realWin[4], realWin[5], realWin[6]};
+            float[] R = qrot(q, 0, 1, 0, 0), U = qrot(q, 0, 0, 1, 0), N = qrot(q, 0, 0, 0, 1);
+            float ox = realWin[0], oy = realWin[1], oz = realWin[2];
+            GLES30.glUniform3f(GLES30.glGetUniformLocation(p, "uWinO"), ox, oy, oz);
+            GLES30.glUniform3f(GLES30.glGetUniformLocation(p, "uWinR"), R[0], R[1], R[2]);
+            GLES30.glUniform3f(GLES30.glGetUniformLocation(p, "uWinU"), U[0], U[1], U[2]);
+            GLES30.glUniform3f(GLES30.glGetUniformLocation(p, "uWinN"), N[0], N[1], N[2]);
+            GLES30.glUniform3f(GLES30.glGetUniformLocation(p, "uEye"),
+                    ox + R[0] * ex + U[0] * ey + N[0] * ez, oy + R[1] * ex + U[1] * ey + N[1] * ez,
+                    oz + R[2] * ex + U[2] * ey + N[2] * ez);
+            GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uTexOn"), 1);
+            float[] ch = frostHeadValid ? frostHead : new float[]{pose[7], pose[8], pose[9], pose[10], pose[11], pose[12], pose[13]};
+            GLES30.glUniform3f(GLES30.glGetUniformLocation(p, "uCamHead"), ch[4], ch[5], ch[6]);
+            GLES30.glUniformMatrix3fv(GLES30.glGetUniformLocation(p, "uHeadInv"), 1, false, qmat(ch, 0), 0);
+            float[] L = qmat(cam.lensQ, 0);
+            float[] Lc = {L[0], L[3], L[6], L[1], L[4], L[7], L[2], L[5], L[8]};
+            GLES30.glUniformMatrix3fv(GLES30.glGetUniformLocation(p, "uLensR"), 1, false, Lc, 0);
+            GLES30.glUniform3f(GLES30.glGetUniformLocation(p, "uLensT"), cam.lensT[0], cam.lensT[1], cam.lensT[2]);
+            GLES30.glUniform4f(GLES30.glGetUniformLocation(p, "uIntr"), cam.intr[0] * CAM_ZOOM, cam.intr[1] * CAM_ZOOM, cam.intr[2], cam.intr[3]);
+            GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uSceneDepth"), 100f);
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0);
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, clearTex);
+            GLES30.glUniform1i(GLES30.glGetUniformLocation(p, "uBlur"), 0);
+        }
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uBlurMin"), 0.3f);
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uBlurMax"), 4.5f);
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uBlurScale"), 0.12f);
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uBlurShow"), 0);
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uWater"), 1);
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uRefr"), 0.075f);
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uWaterBlur"), 0.5f);
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uBevel"), 0.02f);
+        float[] rp = new float[24], ra = new float[8];
+        synchronized (rip) { System.arraycopy(rip, 0, rp, 0, 24); System.arraycopy(ripA, 0, ra, 0, 8); }
+        GLES30.glUniform3fv(GLES30.glGetUniformLocation(p, "uRip"), 8, rp, 0);
+        GLES30.glUniform1fv(GLES30.glGetUniformLocation(p, "uRipA"), 8, ra, 0);
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uRipN"), 8);
+        quad.draw();
+        GLES30.glDepthMask(true);
+        GLES30.glEnable(GLES30.GL_DEPTH_TEST);
+    }
+
+    static final float CAM_ZOOM = 0.750f;   // Jazzy's tuned value in Stereo Window
+
+    /** Debug: read back the whole double-width buffer to files/shot.png. */
+    void saveShot() {
+        ByteBuffer px = ByteBuffer.allocateDirect(bw * bh * 4).order(ByteOrder.nativeOrder());
+        GLES30.glViewport(0, 0, bw, bh);
+        GLES30.glReadPixels(0, 0, bw, bh, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, px);
+        Bitmap bm = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+        bm.copyPixelsFromBuffer(px);
+        android.graphics.Matrix flip = new android.graphics.Matrix();
+        flip.preScale(1, -1);
+        Bitmap out = Bitmap.createBitmap(bm, 0, 0, bw, bh, flip, false);
+        try (java.io.FileOutputStream fo = new java.io.FileOutputStream(new java.io.File(act.getFilesDir(), "shot.png"))) {
+            out.compress(Bitmap.CompressFormat.PNG, 100, fo);
+            Log.i(TAG, "SHOT saved " + bw + "x" + bh);
+        } catch (Exception e) { Log.e(TAG, "SHOT failed", e); }
+    }
+}
