@@ -242,19 +242,25 @@ public class Pool implements GLSurfaceView.Renderer {
         "#version 300 es\n" +
         "layout(location=0) in vec3 aPos; layout(location=1) in vec3 aCol;\n" +
         "uniform mat4 uVP, uModel; uniform vec3 uEye; uniform float uSize, uTime;\n" +
-        "uniform vec4 uWake[64], uWakeD[64];\n" +   // fish wakes: pos + time, heading + radius
+        "uniform vec4 uWake[96], uWakeD[96];\n" +   // fish trails: pos + time, heading + radius
+        "uniform vec4 uLive[16], uLiveD[16]; uniform int uLiveN;\n" +   // fish in the galaxy now: pos + radius, heading
+        "vec3 push(vec3 d, vec3 dir, float r){ vec3 side = d - dir*dot(d, dir); vec3 sn = side/(length(side) + 1e-4);\n" +
+        "  return (sn*1.0 + cross(dir, sn)*0.8 + dir*0.4) * r; }\n" +
         "out vec3 vC;\n" +
-        "void main(){ vec3 w = (uModel*vec4(aPos,1.)).xyz; vec3 disp = vec3(0.); float stir = 0.;\n" +
-        "  for (int i = 0; i < 64; i++) {\n" +
+        // overlapping influences are averaged, not added: the head and its fresh trail don't double up, so
+        // the push is one smooth continuous wave that fades behind the fish (no kick per trail point)
+        "void main(){ vec3 w = (uModel*vec4(aPos,1.)).xyz; vec3 acc = vec3(0.); float stir = 0.;\n" +
+        "  for (int i = 0; i < 16; i++) { if (i >= uLiveN) break;\n" +
+        "    vec3 d = w - uLive[i].xyz; float r = uLive[i].w, f = exp(-dot(d,d)/(r*r)); if (f < 0.01) continue;\n" +
+        "    acc += push(d, uLiveD[i].xyz, r) * f; stir += f; }\n" +
+        "  for (int i = 0; i < 96; i++) {\n" +
         "    float a = uTime - uWake[i].w; if (a < 0. || a > 4.) continue;\n" +
         "    vec3 d = w - uWake[i].xyz; float r = uWakeD[i].w, f = exp(-dot(d,d)/(r*r)); if (f < 0.01) continue;\n" +
-        "    vec3 dir = uWakeD[i].xyz, side = d - dir*dot(d, dir); vec3 sn = side/(length(side) + 1e-4);\n" +
-        // shoved aside fast, swirled around the path and dragged along, then pulled back with a little overshoot
-        "    float env = (1. - exp(-a*10.)) * exp(-a*1.3) * cos(a*1.4);\n" +
-        "    disp += (sn*1.0 + cross(dir, sn)*0.8 + dir*0.4) * r * f * env; stir += f*abs(env); }\n" +
-        "  w += disp; gl_Position = uVP*vec4(w, 1.);\n" +
+        "    float env = exp(-a*1.2), fe = f*env;\n" +                     // starts where the bow wave was, then eases back
+        "    acc += push(d, uWakeD[i].xyz, r) * fe; stir += fe; }\n" +
+        "  w += acc / max(1., stir); gl_Position = uVP*vec4(w, 1.);\n" +
         "  float d = max(distance(w, uEye), 0.05);\n" +
-        "  gl_PointSize = clamp(uSize/d, 1.5, 64.); vC = aCol*(1. + min(stir, 1.5)*1.2); }\n";
+        "  gl_PointSize = clamp(uSize/d, 1.5, 64.); vC = aCol*(1. + min(stir, 1.)*1.0); }\n";
     static final String PT_FS =
         "#version 300 es\nprecision mediump float; in vec3 vC; out vec4 o;\n" +
         "uniform vec3 uTint; uniform float uTintAmt, uGain;\n" +
@@ -616,6 +622,7 @@ public class Pool implements GLSurfaceView.Renderer {
     @Override
     public void onSurfaceCreated(GL10 unused, EGLConfig cfg) {
         ptProg = program(PT_VS, PT_FS);
+        { int[] mv = new int[1]; GLES30.glGetIntegerv(GLES30.GL_MAX_VERTEX_UNIFORM_VECTORS, mv, 0); Log.i(TAG, "GL max vertex uniform vectors " + mv[0]); }
         oesProg = program(QUAD_VS, OES_FS);
         frostProg = program(FROST_VS, FROST_FS);
         tileProg = program(TILE_VS, TILE_FS);
@@ -1085,6 +1092,9 @@ public class Pool implements GLSurfaceView.Renderer {
         GLES30.glUniform1f(GLES30.glGetUniformLocation(ptProg, "uTime"), t);
         GLES30.glUniform4fv(GLES30.glGetUniformLocation(ptProg, "uWake"), Aquarium.WAKES, aquarium.wake, 0);
         GLES30.glUniform4fv(GLES30.glGetUniformLocation(ptProg, "uWakeD"), Aquarium.WAKES, aquarium.wakeD, 0);
+        GLES30.glUniform4fv(GLES30.glGetUniformLocation(ptProg, "uLive"), Aquarium.LIVE, aquarium.live, 0);
+        GLES30.glUniform4fv(GLES30.glGetUniformLocation(ptProg, "uLiveD"), Aquarium.LIVE, aquarium.liveD, 0);
+        GLES30.glUniform1i(GLES30.glGetUniformLocation(ptProg, "uLiveN"), aqua > 0 ? aquarium.liveN : 0);
         GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(ptProg, "uModel"), 1, false, model, 0);
         GLES30.glUniform3f(GLES30.glGetUniformLocation(ptProg, "uEye"), ex, ey, ez);
         GLES30.glUniform1f(GLES30.glGetUniformLocation(ptProg, "uSize"), 0.0025f * bh * ez / H);

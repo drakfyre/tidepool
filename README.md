@@ -21,7 +21,7 @@ VR category, plus "Library (classic)") is a crystal tile on a rolodex drum float
   The panel is a window, not a tank: fish swim in and out past its edges. Tapping the water or a tile
   splashing down startles the fish nearby. Fish are refracted by the moving water (vertex shader, same
   slope rule as the backdrop; --ef fish_refr F, default 0.075) and stir the galaxy as they swim through it
-  (wake points -> stars shoved/swirled, then spring back). Room <-> sea crossfades in 1.2 s; the camera is released in sea mode.
+  (a continuous bow wave around each fish in it + a trail that eases back; overlapping influences averaged, so no pulsing). Room <-> sea crossfades in 1.2 s; the camera is released in sea mode.
   Top-left button: Auto -> Room -> Sea (prefs ui.bg). Auto reads `dumpsys MrSystemService`
   (`[color:passthrough] ... Running:1` = passthrough; no permission needed, not affected by our own Camera2
   use; SurfaceFlinger's ovrState says the same but needs DUMP), once a second while resumed, 2 readings to switch.

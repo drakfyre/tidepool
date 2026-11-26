@@ -49,7 +49,9 @@ public class Aquarium {
 
     // wakes in the galaxy: fish passing through leave points (x, y, z, time) + (heading, radius); the
     // galaxy's vertex shader pushes and swirls stars near fresh ones, and they drift back as the wake fades
-    static final int WAKES = 64;
+    static final int WAKES = 96, LIVE = 16;
+    final float[] live = new float[LIVE * 4], liveD = new float[LIVE * 4];
+    int liveN = 0;
     final float[] wake = new float[WAKES * 4], wakeD = new float[WAKES * 4];
     int wakeNext = 0;
     { for (int i = 0; i < WAKES; i++) wake[i * 4 + 3] = -99; }
@@ -111,6 +113,7 @@ public class Aquarium {
     }
 
     void step(float dt, float t, float W, float H, float[] ce) {
+        liveN = 0;
         this.W = W; this.H = H; ex = ce[0]; ey = ce[1]; ez = Math.max(0.2f, ce[2]);
         for (Fish f : fish) {
             float vx, vy, vz;
@@ -148,13 +151,18 @@ public class Aquarium {
                 float gx = f.x - GAL_X, gy = f.y - GAL_Y, gz = f.z - GAL_Z;
                 if (gx * gx + gy * gy + gz * gz < GAL_R * GAL_R) {
                     float mx = f.x - f.wx, my = f.y - f.wy, mz = f.z - f.wz;
-                    if (mx * mx + my * my + mz * mz > f.len * f.len * 0.5f) {
+                    float hl = (float) Math.sqrt(f.hx * f.hx + f.hy * f.hy + f.hz * f.hz) + 1e-5f, wr = Math.max(0.05f, f.len);
+                    if (liveN < LIVE) {   // the fish itself: a continuous bow wave
+                        int j = liveN++;
+                        live[j * 4] = f.x; live[j * 4 + 1] = f.y; live[j * 4 + 2] = f.z; live[j * 4 + 3] = wr;
+                        liveD[j * 4] = f.hx / hl; liveD[j * 4 + 1] = f.hy / hl; liveD[j * 4 + 2] = f.hz / hl;
+                    }
+                    if (mx * mx + my * my + mz * mz > f.len * f.len * 0.16f) {   // trail: close enough to blend smoothly
                         f.wx = f.x; f.wy = f.y; f.wz = f.z;
                         int i = wakeNext++ % WAKES;
                         wake[i * 4] = f.x; wake[i * 4 + 1] = f.y; wake[i * 4 + 2] = f.z; wake[i * 4 + 3] = t;
-                        float hl = (float) Math.sqrt(f.hx * f.hx + f.hy * f.hy + f.hz * f.hz) + 1e-5f;
                         wakeD[i * 4] = f.hx / hl; wakeD[i * 4 + 1] = f.hy / hl; wakeD[i * 4 + 2] = f.hz / hl;
-                        wakeD[i * 4 + 3] = Math.max(0.05f, f.len * 1.0f);
+                        wakeD[i * 4 + 3] = wr;
                     }
                 } else f.wx = 1e9f;
             }
