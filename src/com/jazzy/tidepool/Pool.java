@@ -249,7 +249,7 @@ public class Pool implements GLSurfaceView.Renderer {
     static final String FROST_FS =
         "#version 300 es\nprecision highp float; precision highp int;\n" +
         "in vec2 vWin; in vec2 vN; out vec4 o;\n" +
-        "uniform sampler2D uBlur; uniform float uHasCam, uSceneDepth, uTime, uFrost, uRim, uTint;\n" +
+        "uniform sampler2D uBlur; uniform float uHasCam, uSceneDepth, uTime, uFrost, uRim, uTint, uAmp, uGlow;\n" +
         "uniform vec3 uWinO, uWinR, uWinU, uWinN, uEye, uCamHead, uLensT; uniform mat3 uHeadInv, uLensR; uniform vec4 uIntr;\n" +
         "uniform float uTexOn, uBlurMin, uBlurMax, uBlurScale, uBlurShow, uWater, uRefr, uWaterBlur, uBevel; uniform vec2 uHalf;\n" +
         WATER_FN +
@@ -323,7 +323,9 @@ public class Pool implements GLSurfaceView.Renderer {
         "    }\n" +
         "  }\n" +
         // soft Caribbean-blue water tint (matches the caustics' teal); uTint 0 = none, 1 = default
-        "  if (uHasCam > 0.5) { vec3 tw = vec3(0.86, 1.0, 1.03)*col + vec3(0.0, 0.028, 0.034);\n" +
+        // "amplified" passthrough: lift darks and mids, keep whites (soft exposure curve)
+        "  if (uHasCam > 0.5) { col = mix(col, (1. - exp(-col*1.6)) / (1. - exp(-1.6)), uAmp);\n" +
+        "    vec3 tw = vec3(0.86, 1.0, 1.03)*col + vec3(0.0, 0.028, 0.034);\n" +
         "    col = mix(col, tw, uTint); }\n" +
         "  if (uFrost > 0.5) {\n" +
         "  col = mix(col, vec3(0.82,0.87,0.95), mix(0.04, 0.12, rough)) * 0.9;\n" +   // rougher = milkier            // light milky haze
@@ -332,6 +334,12 @@ public class Pool implements GLSurfaceView.Renderer {
         "  col += smoothstep(0.93, 1.0, e) * 0.10 * uRim;\n" +
         "  }\n" +                          // bright glass edge
         "  col += spec;\n" +
+        // bevel glow: soft light inside the crystal band, a bright inner edge, a halo bleeding onto
+        // the water, with a slow shimmer travelling around the frame
+        "  { vec2 eg = uHalf - abs(vWin); float dg = min(eg.x, eg.y);\n" +
+        "    float band = step(dg, uBevel), edge = exp(-abs(dg - uBevel)/0.0022), halo = step(uBevel, dg)*exp(-(dg - uBevel)/0.011);\n" +
+        "    float sh = 0.8 + 0.2*sin(uTime*1.4 - (vWin.x*1.3 + vWin.y)*9.);\n" +
+        "    col += uGlow * vec3(0.35, 0.92, 1.0) * (band*0.16 + edge*0.42 + halo*0.2 + band*smoothstep(uBevel*0.6, 0., dg)*0.18) * sh; }\n" +
         "  if (uBlurShow > 0.5) col = mix(col, vec3(rough, 0.2, 1.-rough), 0.5);\n" +   // debug: show the map
         "  o = vec4(col, 1.); }\n";
 
@@ -1065,6 +1073,8 @@ public class Pool implements GLSurfaceView.Renderer {
         GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uFrost"), 1);
         GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uRim"), 0);
         GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uTint"), waterTint);
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uAmp"), camAmp);
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uGlow"), bevelGlow);
         boolean ok = camValid && haveReal && (lastFlags & 12) == 12;
         GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uHasCam"), ok ? 1 : 0);
         if (ok) {
@@ -1114,7 +1124,8 @@ public class Pool implements GLSurfaceView.Renderer {
         GLES30.glUniform2fv(GLES30.glGetUniformLocation(p, "uRipP"), 16, ripPU, 0);
     }
 
-    volatile float waterTint = 1f;   // Caribbean tint strength (tune: --ef tint F)
+    volatile float waterTint = 1f;
+    volatile float camAmp = 0.5f, bevelGlow = 1f;   // tune: --ef amp F --ef glow F   // Caribbean tint strength (tune: --ef tint F)
 
     static final float CAM_ZOOM = 0.750f;   // Jazzy's tuned value in Stereo Window
 

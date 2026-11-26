@@ -273,6 +273,8 @@ public class LauncherActivity extends Activity {
                 if (i.hasExtra("hover_x")) { pool.hoverFx = i.getFloatExtra("hover_x", -1); pool.hoverFy = i.getFloatExtra("hover_y", 0.5f); }
                 if (i.hasExtra("resurface")) pool.resurface();
                 if (i.hasExtra("tint")) pool.waterTint = i.getFloatExtra("tint", 1);
+                if (i.hasExtra("amp")) pool.camAmp = i.getFloatExtra("amp", 0.5f);
+                if (i.hasExtra("glow")) pool.bevelGlow = i.getFloatExtra("glow", 1);
                 if (i.hasExtra("tap_x")) {
                     float x = i.getFloatExtra("tap_x", 0.5f), y = i.getFloatExtra("tap_y", 0.5f);
                     pool.press(x, y);
