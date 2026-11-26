@@ -45,7 +45,7 @@ public class Pool implements GLSurfaceView.Renderer {
 
     // ---------------------------------------------------------------- GL state
     int w = 1, h = 1, bw = 1, bh = 1;
-    int ptProg, oesProg, frostProg, tileProg;
+    int ptProg, oesProg, frostProg, tileProg, partProg, partVao, partVbo;
     CamFeed cam;
     int oesTex, clearFbo, clearTex;
     static final int CLEAR_RES = 1024;
@@ -73,6 +73,7 @@ public class Pool implements GLSurfaceView.Renderer {
     volatile float hoverFx = -1, hoverFy = -1;   // pointer over the panel (fractions), <0 = none
     float riseT0 = -10;                          // entrance: tiles rise out of the water
     int launching = -1;
+    float[] prevZ = new float[0];   // last frame's z per tile, to catch it crossing the surface
     float launchT0 = 0;
     boolean launchFired = false, launchHold = false, splashed = false;
     float flare = 0;                              // galaxy flare after a launch
@@ -86,16 +87,104 @@ public class Pool implements GLSurfaceView.Renderer {
     final float[] ce = {0, 0, 0.9f};
     volatile boolean shot = false, debug = false;
 
-    // ripples on the water: x, y (metres on the glass), start time; strength
-    final float[] rip = new float[24], ripA = new float[8];
-    int ripNext = 0;
-    { for (int i = 0; i < 8; i++) rip[i * 3 + 2] = -99; }
+    // ripples on the water: x, y (metres on the glass), start time, half-length (spans); strength, scale.
+    // Slots 0-9 for tile/tap ripples, 10-15 for the little drip/bubble rings so those never evict the big ones.
+    final float[] rip = new float[64], ripP = new float[32];
+    int ripNext = 0, ripSmall = 0;
+    { for (int i = 0; i < 16; i++) { rip[i * 4 + 2] = -99; ripP[i * 2 + 1] = 1; } }
 
-    void rippleM(float x, float y, float strength) {
+    void rippleM(float x, float y, float strength) { rippleSpan(x, y, 0, strength, 1); }
+
+    void rippleSpan(float x, float y, float halfLen, float strength, float scale) {
         synchronized (rip) {
-            int i = ripNext++ % 8;
-            rip[i * 3] = x; rip[i * 3 + 1] = y; rip[i * 3 + 2] = t; ripA[i] = strength;
+            int i = scale < 0.6f ? 10 + ripSmall++ % 6 : ripNext++ % 10;
+            rip[i * 4] = x; rip[i * 4 + 1] = y; rip[i * 4 + 2] = t; rip[i * 4 + 3] = halfLen;
+            ripP[i * 2] = strength; ripP[i * 2 + 1] = scale;
         }
+    }
+
+    // ---------------------------------------------------------------- bubbles + drips
+    static final int MAXP = 400;
+    final float[] pp = new float[MAXP * 3], pv = new float[MAXP * 3], pl = new float[MAXP], pmax = new float[MAXP], psz = new float[MAXP];
+    final int[] ptype = new int[MAXP];
+    int pn = 0;
+    final java.util.Random rnd = new java.util.Random();
+    final FloatBuffer pbuf = ByteBuffer.allocateDirect(MAXP * 24).order(ByteOrder.nativeOrder()).asFloatBuffer();
+
+    void spawn(int type, float x, float y, float z, float vx, float vy, float vz, float life, float sz) {
+        if (pn >= MAXP) return;
+        int i = pn++;
+        pp[i * 3] = x; pp[i * 3 + 1] = y; pp[i * 3 + 2] = z;
+        pv[i * 3] = vx; pv[i * 3 + 1] = vy; pv[i * 3 + 2] = vz;
+        pl[i] = life; pmax[i] = life; ptype[i] = type; psz[i] = sz;
+    }
+
+    /** A tile went into the water: bubbles stream up from its face toward the surface. */
+    void bubbles(float x, float y, float z, int n) {
+        for (int k = 0; k < n; k++)
+            spawn(0, x + (rnd.nextFloat() - .5f) * size * 0.85f, y + (rnd.nextFloat() - .5f) * size * 0.85f,
+                  z - rnd.nextFloat() * 0.01f, 0, 0, 0.025f + rnd.nextFloat() * 0.04f, 2.5f, 0.6f + rnd.nextFloat() * 0.9f);
+    }
+
+    /** A tile came out of the water: drops run off its edges and fall back in. */
+    void drips(float x, float y, float z, int n) {
+        for (int k = 0; k < n; k++) {
+            float u = rnd.nextFloat() * 4, px, py, hs = size * 0.48f;
+            if (u < 1) { px = x - hs + 2 * hs * u; py = y - hs; }
+            else if (u < 2) { px = x - hs + 2 * hs * (u - 1); py = y + hs; }
+            else if (u < 3) { px = x - hs; py = y - hs + 2 * hs * (u - 2); }
+            else { px = x + hs; py = y - hs + 2 * hs * (u - 3); }
+            spawn(1, px, py, z - 0.002f, (px - x) * 0.25f, (py - y) * 0.25f, 0.01f + rnd.nextFloat() * 0.03f,
+                  1.0f + rnd.nextFloat() * 1.4f, 0.5f + rnd.nextFloat() * 0.6f);
+        }
+    }
+
+    void stepParticles(float dt) {
+        for (int i = 0; i < pn; i++) {
+            pl[i] -= dt;
+            boolean dead = pl[i] <= 0;
+            float x = pp[i * 3], y = pp[i * 3 + 1];
+            if (ptype[i] == 0) {           // bubble: wobbles up to the surface (toward you), pops
+                pv[i * 3] = 0.012f * (float) Math.sin(t * 7 + i * 1.3f);
+                pv[i * 3 + 1] = 0.012f * (float) Math.cos(t * 6 + i * 2.1f);
+                pv[i * 3 + 2] += dt * 0.04f;
+                if (pp[i * 3 + 2] >= 0) { dead = true; if (rnd.nextFloat() < 0.3f) rippleSpan(x, y, 0, 0.5f, 0.35f); }
+            } else {                       // drop: falls back into the water (away from you)
+                pv[i * 3 + 2] -= dt * 0.30f;
+                if (pp[i * 3 + 2] <= 0 && pv[i * 3 + 2] < 0) { dead = true; if (rnd.nextFloat() < 0.5f) rippleSpan(x, y, 0, 0.8f, 0.35f); }
+            }
+            if (dead) {                    // swap-remove
+                int j = --pn;
+                System.arraycopy(pp, j * 3, pp, i * 3, 3); System.arraycopy(pv, j * 3, pv, i * 3, 3);
+                pl[i] = pl[j]; pmax[i] = pmax[j]; ptype[i] = ptype[j]; psz[i] = psz[j];
+                i--; continue;
+            }
+            for (int k = 0; k < 3; k++) pp[i * 3 + k] += pv[i * 3 + k] * dt;
+        }
+    }
+
+    void drawParticles(float ex, float ey, float ez, float H) {
+        if (pn == 0) return;
+        pbuf.clear();
+        for (int i = 0; i < pn; i++) {
+            pbuf.put(pp[i * 3]).put(pp[i * 3 + 1]).put(pp[i * 3 + 2]);
+            pbuf.put(ptype[i]).put(pl[i] / pmax[i]).put(psz[i]);
+        }
+        pbuf.flip();
+        GLES30.glUseProgram(partProg);
+        GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(partProg, "uVP"), 1, false, vp, 0);
+        GLES30.glUniform3f(GLES30.glGetUniformLocation(partProg, "uEye"), ex, ey, ez);
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(partProg, "uSize"), 0.0026f * bh * ez / H);
+        GLES30.glBindVertexArray(partVao);
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, partVbo);
+        GLES30.glBufferSubData(GLES30.GL_ARRAY_BUFFER, 0, pn * 24, pbuf);
+        GLES30.glEnable(GLES30.GL_BLEND);
+        GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA);
+        GLES30.glEnable(GLES30.GL_DEPTH_TEST);
+        GLES30.glDepthMask(false);
+        GLES30.glDrawArrays(GLES30.GL_POINTS, 0, pn);
+        GLES30.glDepthMask(true);
+        GLES30.glDisable(GLES30.GL_BLEND);
     }
 
     /** Ripple at a window position given as fractions (x right, y down). */
@@ -104,6 +193,29 @@ public class Pool implements GLSurfaceView.Renderer {
     }
 
     // ---------------------------------------------------------------- shaders
+    /** Water height (metres) on the glass: wave trains + drifting noise + ripples (points or
+     *  horizontal spans). Shared by the water pane and the tiles (wavy, refracting waterline).
+     *  Needs uTime declared first. Ripple: uRip = x, y, start time, half-length; uRipP = strength, scale. */
+    static final String WATER_FN =
+        "float h1(vec2 p){ uvec2 q = uvec2(ivec2(p) + 32768); uint h = q.x*1597334677u ^ q.y*3812015801u;\n" +
+        "  h ^= h >> 16; h *= 2246822519u; h ^= h >> 13; h *= 3266489917u; h ^= h >> 16; return float(h) * (1./4294967296.); }\n" +
+        "float vn(vec2 p){ vec2 i=floor(p), f=fract(p); vec2 u=f*f*f*(f*(f*6.-15.)+10.);\n" +
+        "  return mix(mix(h1(i),h1(i+vec2(1,0)),u.x), mix(h1(i+vec2(0,1)),h1(i+vec2(1,1)),u.x), u.y); }\n" +
+        "const mat2 RA = mat2(0.80,0.60,-0.60,0.80), RB = mat2(0.28,-0.96,0.96,0.28);\n" +
+        "uniform vec4 uRip[16]; uniform vec2 uRipP[16];\n" +
+        "float wh(vec2 q){ float T = uTime;\n" +
+        "  float h = 0.75*(0.0006*sin(dot(q, vec2(0.94,0.34))*90. - T*2.1)\n" +
+        "          + 0.0005*sin(dot(q, vec2(-0.55,0.83))*130. - T*2.5)\n" +
+        "          + 0.0003*sin(dot(q, vec2(0.20,-0.98))*210. - T*3.2)\n" +
+        "          + 0.0010*(vn(q*35. + vec2(T*0.32, T*0.12)) - 0.5) + 0.0004*(vn(RA*q*80. - vec2(T*0.2, T*0.44)) - 0.5));\n" +
+        "  for (int i = 0; i < 16; i++) {\n" +
+        "    float sc = uRipP[i].y, a = T - uRip[i].z; if (a < 0. || a > 10.*sc) continue;\n" +
+        "    vec2 d = q - uRip[i].xy; d.x = max(abs(d.x) - uRip[i].w, 0.);\n" +    // a span: distance to a segment
+        "    float r = length(d), x = r - 0.10*a*sc, sg = (0.03 + 0.035*a)*sc;\n" +
+        "    if (abs(x) > 3.*sg) continue;\n" +
+        "    h += 0.0019 * uRipP[i].x * exp(-x*x/(sg*sg)) * exp(-a*0.45/sc) / (1. + r*5.) * sin(x*170./sc); }\n" +
+        "  return h; }\n";
+
     static final String PT_VS =
         "#version 300 es\n" +
         "layout(location=0) in vec3 aPos; layout(location=1) in vec3 aCol;\n" +
@@ -135,27 +247,10 @@ public class Pool implements GLSurfaceView.Renderer {
         "in vec2 vWin; in vec2 vN; out vec4 o;\n" +
         "uniform sampler2D uBlur; uniform float uHasCam, uSceneDepth, uTime, uFrost, uRim;\n" +
         "uniform vec3 uWinO, uWinR, uWinU, uWinN, uEye, uCamHead, uLensT; uniform mat3 uHeadInv, uLensR; uniform vec4 uIntr;\n" +
-        "uniform float uTexOn, uBlurMin, uBlurMax, uBlurScale, uBlurShow, uWater, uRefr, uRipN, uWaterBlur, uBevel; uniform vec2 uHalf; uniform vec3 uRip[8]; uniform float uRipA[8];\n" +
-        // integer hash (the sin() hash lost precision on Adreno -> long straight diagonal seams)
-        "float h1(vec2 p){ uvec2 q = uvec2(ivec2(p) + 32768); uint h = q.x*1597334677u ^ q.y*3812015801u;\n" +
-        "  h ^= h >> 16; h *= 2246822519u; h ^= h >> 13; h *= 3266489917u; h ^= h >> 16; return float(h) * (1./4294967296.); }\n" +
-        "float vn(vec2 p){ vec2 i=floor(p), f=fract(p); vec2 u=f*f*f*(f*(f*6.-15.)+10.);\n" +
-        "  return mix(mix(h1(i),h1(i+vec2(1,0)),u.x), mix(h1(i+vec2(0,1)),h1(i+vec2(1,1)),u.x), u.y); }\n" +
-        // hammered glass: ~2 cm dimples + finer ripple, in metres on the glass
-        "const mat2 RA = mat2(0.80,0.60,-0.60,0.80), RB = mat2(0.28,-0.96,0.96,0.28);\n" +
+        "uniform float uTexOn, uBlurMin, uBlurMax, uBlurScale, uBlurShow, uWater, uRefr, uWaterBlur, uBevel; uniform vec2 uHalf;\n" +
+        WATER_FN +
         "float hgt(vec2 q){ return vn(q*55.)*0.65 + vn(RA*q*140.+7.3)*0.27 + vn(RB*q*380.+2.1)*0.08; }\n" +
         "float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233)))*43758.5453); }\n" +
-        // moving water: height in METRES on the glass (wave trains + drifting noise + tap ripples)
-        "float wh(vec2 q){ float T = uTime;\n" +
-        "  float h = 0.75*(0.0006*sin(dot(q, vec2(0.94,0.34))*90. - T*2.1)\n" +   // gentle, slow swell
-        "          + 0.0005*sin(dot(q, vec2(-0.55,0.83))*130. - T*2.5)\n" +
-        "          + 0.0003*sin(dot(q, vec2(0.20,-0.98))*210. - T*3.2)\n" +
-        "          + 0.0010*(vn(q*35. + vec2(T*0.32, T*0.12)) - 0.5) + 0.0004*(vn(RA*q*80. - vec2(T*0.2, T*0.44)) - 0.5));\n" +
-        "  for (int i = 0; i < 8; i++) { if (float(i) >= uRipN) break;\n" +
-        "    float a = T - uRip[i].z; if (a < 0. || a > 10.) continue;\n" +
-        "    float r = length(q - uRip[i].xy), x = r - 0.10*a, sg = 0.03 + 0.035*a;\n" +   // ring front 10 cm/s, wide packet
-        "    h += 0.0019 * uRipA[i] * exp(-x*x/(sg*sg)) * exp(-a*0.45) / (1. + r*5.) * sin(x*170.); }\n" +
-        "  return h; }\n" +
         // blur ("roughness") map: soft patches of smooth vs frosted glass, uBlurScale m across, 0..1
         "float bmap(vec2 q){ q /= uBlurScale; float n = vn(q+3.7)*0.62 + vn(RA*q*2.7+1.3)*0.28 + vn(RB*q*7.3+5.9)*0.10;\n" +
         "  return smoothstep(0.30, 0.70, n); }\n" +
@@ -244,13 +339,21 @@ public class Pool implements GLSurfaceView.Renderer {
         "#version 300 es\nprecision highp float;\n" +
         "in vec3 vW; in vec3 vN; in vec2 vUV; in float vFront; out vec4 o;\n" +
         "uniform sampler2D uAtlas, uCam; uniform vec4 uCell; uniform vec3 uEye, uColor;\n" +
-        "uniform float uTime, uHover, uHasCam, uAlpha;\n" +
+        "uniform float uTime, uHover, uHasCam, uAlpha, uRefl;\n" +
+        WATER_FN +
         "void main(){\n" +
         "  vec3 n = normalize(vN); vec3 V = normalize(uEye - vW);\n" +
-        "  float depth = -vW.z;\n" +                                   // below the water surface (the glass)
+        "  if (uRefl > 0.5 && vW.z > 0.) discard;\n" +                 // mirror image of a submerged part
+        "  float surf = 0.; vec2 sl = vec2(0.);\n" +
+        "  if (vW.z < 0.015) {\n" +                                      // near/below the surface: real water height
+        "    const float e = 0.0015; float h0 = wh(vW.xy);\n" +
+        "    sl = vec2(wh(vW.xy + vec2(e,0.)) - h0, wh(vW.xy + vec2(0.,e)) - h0) / e;\n" +
+        "    surf = h0 * 3.5; }\n" +                                     // exaggerated so the waterline visibly waves
+        "  float depth = surf - vW.z;\n" +                              // below the water surface
         "  float sub = clamp(depth/0.035, 0., 1.);\n" +
         "  vec2 uv = vUV;\n" +
-        "  if (depth > 0.) uv += vec2(sin(vW.y*190. + uTime*2.7), cos(vW.x*170. + uTime*2.3)) * 0.010 * sub;\n" +
+        "  if (depth > 0. || uRefl > 0.5) uv += sl * (uRefl > 0.5 ? 0.35 : 0.12) * smoothstep(0., 0.004, max(depth, uRefl))\n" +
+        "                       + vec2(sin(vW.y*190. + uTime*2.7), cos(vW.x*170. + uTime*2.3)) * 0.006 * sub;\n" +
         "  bool front = vFront > 0.99;\n" +
         "  vec3 face = texture(uAtlas, uCell.xy + clamp(uv, 0.002, 0.998)*uCell.zw).rgb;\n" +
         "  vec3 L = normalize(vec3(-0.35, 0.65, 0.7));\n" +
@@ -271,8 +374,33 @@ public class Pool implements GLSurfaceView.Renderer {
         "  cc = 1.17 - pow(cc/4., 1.4); float caus = clamp(pow(abs(cc), 8.), 0., 1.5);\n" +
         "  c = mix(c, c*vec3(0.45,0.78,0.9) + vec3(0.02,0.07,0.09) + caus*vec3(0.25,0.4,0.45), sub);\n" +
         "  float a = (1. - smoothstep(0.015, 0.085, depth)) * uAlpha;\n" +
-        "  c += exp(-abs(vW.z)*1100.)*0.45;\n" +                       // bright meniscus where it breaks the surface
+        "  if (uRefl > 0.5) {\n" +                                       // reflection in the water: dim, blue, rippled
+        "    float rd = -vW.z;\n" +
+        "    c = c*vec3(0.45,0.65,0.78) + vec3(0.02,0.05,0.07);\n" +
+        "    a = 0.26 * (1. - smoothstep(0.0, 0.035, rd)) * uAlpha;\n" +
+        "    o = vec4(c*a, a); return; }\n" +
+        "  c += exp(-abs(depth)*1100.)*0.5 * (1. + 2.5*length(sl));\n" + // meniscus, brighter where the water slopes
         "  o = vec4(c*a, a); }\n";
+
+    static final String PART_VS =
+        "#version 300 es\n" +
+        "layout(location=0) in vec3 aPos; layout(location=1) in vec3 aInfo;\n" +   // type, life 0..1, size
+        "uniform mat4 uVP; uniform vec3 uEye; uniform float uSize;\n" +
+        "out vec3 vInfo;\n" +
+        "void main(){ gl_Position = uVP*vec4(aPos,1.); vInfo = aInfo;\n" +
+        "  gl_PointSize = clamp(uSize*aInfo.z/max(distance(aPos, uEye), 0.05), 1.5, 48.); }\n";
+    static final String PART_FS =
+        "#version 300 es\nprecision mediump float; in vec3 vInfo; out vec4 o;\n" +
+        "void main(){ vec2 q = gl_PointCoord*2.-1.; float r = length(q); if (r > 1.) discard;\n" +
+        "  float fade = smoothstep(0., 0.15, vInfo.y);\n" +
+        "  float hl = smoothstep(0.35, 0., length(q - vec2(-0.35, -0.35)));\n" +
+        "  if (vInfo.x < 0.5) {\n" +                                     // bubble: thin bright rim + glint
+        "    float rim = smoothstep(0.62, 0.86, r) * smoothstep(1.0, 0.9, r);\n" +
+        "    float a = (rim*0.7 + hl*0.8 + 0.06) * fade;\n" +
+        "    o = vec4(vec3(0.75, 0.95, 1.0)*a, a*0.9);\n" +
+        "  } else {\n" +                                                  // drop: clear bead, bright edge + glint
+        "    float a = (0.25 + 0.5*smoothstep(0.5, 1.0, r) + hl) * smoothstep(1.0, 0.85, r) * fade;\n" +
+        "    o = vec4(vec3(0.85, 0.95, 1.0)*a, a*0.8); } }\n";
 
     static int shader(int type, String src) {
         int s = GLES30.glCreateShader(type);
@@ -452,6 +580,18 @@ public class Pool implements GLSurfaceView.Renderer {
         oesProg = program(QUAD_VS, OES_FS);
         frostProg = program(FROST_VS, FROST_FS);
         tileProg = program(TILE_VS, TILE_FS);
+        partProg = program(PART_VS, PART_FS);
+        int[] pb = new int[2];
+        GLES30.glGenVertexArrays(1, pb, 0); GLES30.glGenBuffers(1, pb, 1);
+        partVao = pb[0]; partVbo = pb[1];
+        GLES30.glBindVertexArray(partVao);
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, partVbo);
+        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, MAXP * 24, null, GLES30.GL_STREAM_DRAW);
+        GLES30.glEnableVertexAttribArray(0);
+        GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 24, 0);
+        GLES30.glEnableVertexAttribArray(1);
+        GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, 24, 12);
+        GLES30.glBindVertexArray(0);
         int[] id = new int[1];
         GLES30.glGenTextures(1, id, 0);
         oesTex = id[0];
@@ -615,9 +755,9 @@ public class Pool implements GLSurfaceView.Renderer {
         drumR = Math.max(H * 0.8f, pitch * 2.5f);
         rows = (n + cols - 1) / cols;
         float vh = Math.max(0, (H / 2 - margin - size / 2) / pitch);
-        lo = Math.min(vh, (rows - 1) / 2f);
-        hi = Math.max(rows - 1 - vh, (rows - 1) / 2f);
-        if (!scrollInit && n > 0) { scroll = lo; scrollInit = true; }
+        lo = 0;                                           // top row can come all the way to the centre
+        hi = Math.max(0, rows - 1);                       // ...and so can the bottom row
+        if (!scrollInit && n > 0) { scroll = Math.min(vh, (rows - 1) / 2f); scrollInit = true; }
     }
 
     void animate(float dt) {
@@ -629,7 +769,7 @@ public class Pool implements GLSurfaceView.Renderer {
                 scroll += (tgt - scroll) * (1 - (float) Math.exp(-dt * 10));
                 vel *= (float) Math.exp(-dt * 8);
             } else if (Math.abs(vel) < 1.2f) {                // settle on a row
-                float tgt = Math.max(lo, Math.min(hi, Math.round(scroll - lo) + lo));
+                float tgt = Math.max(lo, Math.min(hi, Math.round(scroll)));
                 scroll += (tgt - scroll) * (1 - (float) Math.exp(-dt * 7));
                 vel *= (float) Math.exp(-dt * 6);
             }
@@ -637,6 +777,7 @@ public class Pool implements GLSurfaceView.Renderer {
         float spin = dragging ? dragVel : vel;
         galYaw += dt * (0.12f + spin * 0.35f + flare * 2.5f);
         flare *= (float) Math.exp(-dt * 1.4f);
+        stepParticles(dt);
         // hover follows the pointer
         int hv = -1;
         if (!dragging && hoverFx >= 0 && launching < 0) hv = pick(hoverFx, hoverFy);
@@ -687,6 +828,7 @@ public class Pool implements GLSurfaceView.Renderer {
         drawWater(W, H, ex, ey, ez);
         drawGalaxy(ex, ey, ez, H);
         drawTiles(ex, ey, ez, W, H, recordVis);
+        drawParticles(ex, ey, ez, H);
     }
 
     // ---------------------------------------------------------------- tiles
@@ -698,10 +840,12 @@ public class Pool implements GLSurfaceView.Renderer {
         // collect visible tiles, far first
         ArrayList<float[]> draws = new ArrayList<>();   // {index, z, model...}
         int vis = 0;
+        if (recordVis && prevZ.length != n) { prevZ = new float[n]; java.util.Arrays.fill(prevZ, Float.NaN); }
+        java.util.HashMap<Integer, float[]> cross = recordVis ? new java.util.HashMap<>() : null;   // row*2+dir -> minx,maxx,y,z,speed
         for (int i = 0; i < n; i++) {
             int row = i / cols, col = i % cols;
             float th = (scroll - row) * dth;
-            if (Math.abs(th) > maxTh) continue;
+            if (Math.abs(th) > maxTh) { if (recordVis) prevZ[i] = Float.NaN; continue; }
             int inRow = Math.min(cols, n - row * cols);
             float x = (col - (inRow - 1) / 2f) * pitch;
             float y = drumR * (float) Math.sin(th);
@@ -728,6 +872,17 @@ public class Pool implements GLSurfaceView.Renderer {
             Matrix.rotateM(m, 0, (float) Math.toDegrees(-th), 1, 0, 0);
             Matrix.rotateM(m, 0, tilt, 0, 1, 0.3f);
             Matrix.scaleM(m, 0, sc, sc, sc);
+            if (recordVis) {   // did it just pass through the water surface?
+                float pz = prevZ[i];
+                if (!Float.isNaN(pz) && (pz >= 0) != (z >= 0) && !(launchHold && i == launching)) {
+                    int key = row * 2 + (z < 0 ? 1 : 0);
+                    float[] c = cross.get(key);
+                    float sp = Math.abs(z - pz) / Math.max(1e-3f, curDt);
+                    if (c == null) cross.put(key, new float[]{x, x, y, z, sp, i == launching ? 1 : 0});
+                    else { c[0] = Math.min(c[0], x); c[1] = Math.max(c[1], x); c[4] = Math.max(c[4], sp); }
+                }
+                prevZ[i] = z;
+            }
             if (recordVis && vis < visIdx.length && z > -0.06f) { visIdx[vis] = i; System.arraycopy(m, 0, visModel[vis], 0, 16); vis++; }
             if (z < -0.1f) continue;   // fully under: invisible
             float[] d = new float[18];
@@ -735,7 +890,19 @@ public class Pool implements GLSurfaceView.Renderer {
             System.arraycopy(m, 0, d, 2, 16);
             draws.add(d);
         }
-        if (recordVis) visN = vis;
+        if (recordVis) {
+            visN = vis;
+            for (java.util.Map.Entry<Integer, float[]> en : cross.entrySet()) {
+                float[] c = en.getValue();
+                boolean down = (en.getKey() & 1) == 1;
+                float cx = (c[0] + c[1]) / 2, half = (c[1] - c[0]) / 2 + size * 0.42f;
+                rippleSpan(cx, c[2], half, Math.max(0.45f, Math.min(1.5f, c[4] * 18)), 0.8f);
+                int per = c[5] > 0 ? 18 : 5;   // the launched tile gets a big burst
+                for (float xx = c[0]; xx <= c[1] + 1e-4f; xx += pitch) {
+                    if (down) bubbles(xx, c[2], -0.004f, per); else drips(xx, c[2], 0.004f, per);
+                }
+            }
+        }
         java.util.Collections.sort(draws, (a, b) -> Float.compare(a[1], b[1]));
         GLES30.glUseProgram(tileProg);
         int uMVP = GLES30.glGetUniformLocation(tileProg, "uMVP"), uModel = GLES30.glGetUniformLocation(tileProg, "uModel");
@@ -754,8 +921,31 @@ public class Pool implements GLSurfaceView.Renderer {
         GLES30.glDepthMask(true);
         GLES30.glEnable(GLES30.GL_BLEND);
         GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA);
+        uploadRipples(tileProg);
+        int uRefl = GLES30.glGetUniformLocation(tileProg, "uRefl");
         float cs = (float) Apps.CELL / Apps.PAGE;
+        // reflections first: each tile mirrored through the water plane (z -> -z), no depth writes
+        GLES30.glUniform1f(uRefl, 1);
+        GLES30.glDepthMask(false);
         int boundPage = -1;
+        for (float[] d : draws) {
+            if (d[1] < -0.01f) continue;
+            int i = (int) d[0];
+            Apps.App app = apps.list.get(i);
+            if (app.page != boundPage) { boundPage = app.page; GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, atlas[app.page]); }
+            System.arraycopy(d, 2, model, 0, 16);
+            for (int k = 2; k < 16; k += 4) model[k] = -model[k];   // mirror: negate the z row
+            Matrix.multiplyMM(mvp, 0, vp, 0, model, 0);
+            GLES30.glUniformMatrix4fv(uMVP, 1, false, mvp, 0);
+            GLES30.glUniformMatrix4fv(uModel, 1, false, model, 0);
+            GLES30.glUniform4f(uCell, (app.cell % Apps.PER_ROW) * cs, (app.cell / Apps.PER_ROW) * cs, cs, cs);
+            int c = app.color;
+            GLES30.glUniform3f(uColor, ((c >> 16) & 255) / 255f, ((c >> 8) & 255) / 255f, (c & 255) / 255f);
+            GLES30.glUniform1f(uHover, 0);
+            tile.draw();
+        }
+        GLES30.glDepthMask(true);
+        GLES30.glUniform1f(uRefl, 0);
         for (float[] d : draws) {
             int i = (int) d[0];
             Apps.App app = apps.list.get(i);
@@ -876,14 +1066,18 @@ public class Pool implements GLSurfaceView.Renderer {
         GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uRefr"), 0.075f);
         GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uWaterBlur"), 0.5f);
         GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uBevel"), 0.02f);
-        float[] rp = new float[24], ra = new float[8];
-        synchronized (rip) { System.arraycopy(rip, 0, rp, 0, 24); System.arraycopy(ripA, 0, ra, 0, 8); }
-        GLES30.glUniform3fv(GLES30.glGetUniformLocation(p, "uRip"), 8, rp, 0);
-        GLES30.glUniform1fv(GLES30.glGetUniformLocation(p, "uRipA"), 8, ra, 0);
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uRipN"), 8);
+        uploadRipples(p);
         quad.draw();
         GLES30.glDepthMask(true);
         GLES30.glEnable(GLES30.GL_DEPTH_TEST);
+    }
+
+    final float[] ripU = new float[64], ripPU = new float[32];
+
+    void uploadRipples(int p) {
+        synchronized (rip) { System.arraycopy(rip, 0, ripU, 0, 64); System.arraycopy(ripP, 0, ripPU, 0, 32); }
+        GLES30.glUniform4fv(GLES30.glGetUniformLocation(p, "uRip"), 16, ripU, 0);
+        GLES30.glUniform2fv(GLES30.glGetUniformLocation(p, "uRipP"), 16, ripPU, 0);
     }
 
     static final float CAM_ZOOM = 0.750f;   // Jazzy's tuned value in Stereo Window
