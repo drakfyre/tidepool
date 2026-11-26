@@ -244,7 +244,7 @@ public class Pool implements GLSurfaceView.Renderer {
         "uniform mat4 uVP, uModel; uniform vec3 uEye; uniform float uSize, uTime;\n" +
         "uniform vec4 uWake[96], uWakeD[96];\n" +   // fish trails: pos + time, heading + radius
         "uniform vec4 uLive[16], uLiveD[16]; uniform int uLiveN;\n" +   // fish in the galaxy now: pos + radius, heading
-        "vec3 push(vec3 d, vec3 dir, float r){ vec3 side = d - dir*dot(d, dir); vec3 sn = side/(length(side) + 1e-4);\n" +
+        "vec3 push(vec3 d, vec3 dir, float r){ dir /= length(dir); vec3 side = d - dir*dot(d, dir); vec3 sn = side/(length(side) + 1e-4);\n" +
         "  return (sn*1.0 + cross(dir, sn)*0.8 + dir*0.4) * r; }\n" +
         "out vec3 vC;\n" +
         // overlapping influences are averaged, not added: the head and its fresh trail don't double up, so
@@ -252,15 +252,15 @@ public class Pool implements GLSurfaceView.Renderer {
         "void main(){ vec3 w = (uModel*vec4(aPos,1.)).xyz; vec3 acc = vec3(0.); float stir = 0.;\n" +
         "  for (int i = 0; i < 16; i++) { if (i >= uLiveN) break;\n" +
         "    vec3 d = w - uLive[i].xyz; float r = uLive[i].w, f = exp(-dot(d,d)/(r*r)); if (f < 0.01) continue;\n" +
-        "    acc += push(d, uLiveD[i].xyz, r) * f; stir += f; }\n" +
+        "    f *= length(uLiveD[i].xyz); acc += push(d, uLiveD[i].xyz, r) * f; stir += f; }\n" +
         "  for (int i = 0; i < 96; i++) {\n" +
-        "    float a = uTime - uWake[i].w; if (a < 0. || a > 4.) continue;\n" +
+        "    float a = uTime - uWake[i].w; if (a < 0. || a > 3.) continue;\n" +
         "    vec3 d = w - uWake[i].xyz; float r = uWakeD[i].w, f = exp(-dot(d,d)/(r*r)); if (f < 0.01) continue;\n" +
-        "    float env = exp(-a*1.2), fe = f*env;\n" +                     // starts where the bow wave was, then eases back
+        "    float env = exp(-a*1.2) * smoothstep(3., 2., a), fe = f*env*length(uWakeD[i].xyz);\n" +   // fully gone by 3 s                     // starts where the bow wave was, then eases back
         "    acc += push(d, uWakeD[i].xyz, r) * fe; stir += fe; }\n" +
-        "  w += acc / max(1., stir); gl_Position = uVP*vec4(w, 1.);\n" +
+        "  vec3 disp = acc / max(1., stir); w += disp; gl_Position = uVP*vec4(w, 1.);\n" +
         "  float d = max(distance(w, uEye), 0.05);\n" +
-        "  gl_PointSize = clamp(uSize/d, 1.5, 64.); vC = aCol*(1. + min(stir, 1.)*1.0); }\n";
+        "  gl_PointSize = clamp(uSize/d, 1.5, 64.); vC = aCol*(1. + min(length(disp)/0.03, 1.)); }\n";
     static final String PT_FS =
         "#version 300 es\nprecision mediump float; in vec3 vC; out vec4 o;\n" +
         "uniform vec3 uTint; uniform float uTintAmt, uGain;\n" +

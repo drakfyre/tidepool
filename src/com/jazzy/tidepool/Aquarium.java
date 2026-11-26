@@ -147,21 +147,28 @@ public class Aquarium {
             float base = KIND[f.kind][3];
             f.phase += dt * (6 + 10 * sp / Math.max(0.02f, base)) * (f.kind == 5 ? 0.35f : 1);
             if (f.leader == null && f.x * f.dir > halfW(f.z) + f.len + 0.08f) respawn(f, false);
-            if (f.len > 0) {   // swimming through the galaxy: drop a wake point every ~0.7 body lengths
+            // swimming through the galaxy: one wake per fish, or ONE big soft wake per school (its leader)
+            boolean schoolLead = f.kind == 0 && f.leader == null;
+            if (f.leader == null && (f.len > 0 || schoolLead)) {
+                float wr = schoolLead ? 0.11f : Math.max(0.05f, f.len);
                 float gx = f.x - GAL_X, gy = f.y - GAL_Y, gz = f.z - GAL_Z;
-                if (gx * gx + gy * gy + gz * gz < GAL_R * GAL_R) {
-                    float mx = f.x - f.wx, my = f.y - f.wy, mz = f.z - f.wz;
-                    float hl = (float) Math.sqrt(f.hx * f.hx + f.hy * f.hy + f.hz * f.hz) + 1e-5f, wr = Math.max(0.05f, f.len);
+                float gd = (float) Math.sqrt(gx * gx + gy * gy + gz * gz) / (GAL_R + wr);
+                if (gd < 1) {
+                    float wgt = Math.min(1, (1 - gd) / 0.25f);   // fades in/out at the galaxy's edge
+                    wgt = wgt * wgt * (3 - 2 * wgt);
+                    float hl = (float) Math.sqrt(f.hx * f.hx + f.hy * f.hy + f.hz * f.hz) + 1e-5f;
+                    float k = Math.max(0.01f, wgt) / hl;           // heading * weight (shader splits them)
                     if (liveN < LIVE) {   // the fish itself: a continuous bow wave
                         int j = liveN++;
                         live[j * 4] = f.x; live[j * 4 + 1] = f.y; live[j * 4 + 2] = f.z; live[j * 4 + 3] = wr;
-                        liveD[j * 4] = f.hx / hl; liveD[j * 4 + 1] = f.hy / hl; liveD[j * 4 + 2] = f.hz / hl;
+                        liveD[j * 4] = f.hx * k; liveD[j * 4 + 1] = f.hy * k; liveD[j * 4 + 2] = f.hz * k;
                     }
-                    if (mx * mx + my * my + mz * mz > f.len * f.len * 0.16f) {   // trail: close enough to blend smoothly
+                    float mx = f.x - f.wx, my = f.y - f.wy, mz = f.z - f.wz;
+                    if (mx * mx + my * my + mz * mz > wr * wr * 0.16f) {   // trail: close enough to blend smoothly
                         f.wx = f.x; f.wy = f.y; f.wz = f.z;
                         int i = wakeNext++ % WAKES;
                         wake[i * 4] = f.x; wake[i * 4 + 1] = f.y; wake[i * 4 + 2] = f.z; wake[i * 4 + 3] = t;
-                        wakeD[i * 4] = f.hx / hl; wakeD[i * 4 + 1] = f.hy / hl; wakeD[i * 4 + 2] = f.hz / hl;
+                        wakeD[i * 4] = f.hx * k; wakeD[i * 4 + 1] = f.hy * k; wakeD[i * 4 + 2] = f.hz * k;
                         wakeD[i * 4 + 3] = wr;
                     }
                 } else f.wx = 1e9f;
