@@ -33,7 +33,8 @@ public class Apps {
         String label, pkg, cls;
         boolean vr, pinned;
         int color = 0xff6a7cff;     // average icon colour (tile glass tint, galaxy tint on hover)
-        int page, cell;             // atlas position
+        int page, cell;             // atlas position (a wide tile uses cell and cell+1)
+        boolean wide;               // drawn from landscape art: a tile two columns wide
         ComponentName comp() { return new ComponentName(pkg, cls); }
     }
 
@@ -41,6 +42,10 @@ public class Apps {
     final List<Bitmap> pages = new ArrayList<>();
 
     /** Builds the list and the atlas pages (call off the GL thread; takes a moment for ~100 apps). */
+    // tile styles (switch in the panel corner): wide art first / square art first / classic icons
+    static final int WIDE = 0, SQUARE = 1, ICONS = 2;
+    static final float WIDE_ASPECT = (1 + Pool.SIZE_K) / Pool.SIZE_K;   // two columns + the gap between
+
     static Apps load(Context ctx) {
         long t0 = System.currentTimeMillis();
         Apps a = new Apps();
@@ -95,17 +100,35 @@ public class Apps {
         Collections.sort(a.list, (x, y) -> x.pinned != y.pinned ? (x.pinned ? -1 : 1)
                 : x.label.compareToIgnoreCase(y.label));
         // draw the cells in sorted order
-        Bitmap page = null;
+        int style = ctx.getSharedPreferences("ui", Context.MODE_PRIVATE).getInt("style", WIDE);
+        java.io.File artRoot = ArtCache.root(ctx);
         Canvas c = null;
+        int cursor = 0;   // next free cell, over all pages
         for (int i = 0; i < a.list.size(); i++) {
             App app = a.list.get(i);
-            if (i % PER_PAGE == 0) {
-                page = Bitmap.createBitmap(PAGE, PAGE, Bitmap.Config.ARGB_8888);
-                c = new Canvas(page);
-                a.pages.add(page);
+            Bitmap art = null;
+            if (style != ICONS) {
+                String[] order = style == WIDE ? new String[]{"wide", "square"} : new String[]{"square"};
+                for (String kind : order) {
+                    java.io.File f = ArtCache.current(artRoot, app.pkg, kind);
+                    if (f == null) continue;
+                    art = android.graphics.BitmapFactory.decodeFile(f.getPath());
+                    if (art != null) break;
+                }
             }
-            app.page = i / PER_PAGE;
-            app.cell = i % PER_PAGE;
+            app.wide = art != null && art.getWidth() > art.getHeight() * 1.3f;
+            int w = app.wide ? 2 : 1;
+            if (cursor % PER_ROW + w > PER_ROW) cursor += PER_ROW - cursor % PER_ROW;   // wide cells stay in one atlas row
+            if (cursor / PER_PAGE >= a.pages.size()) {
+                Bitmap pg = Bitmap.createBitmap(PAGE, PAGE, Bitmap.Config.ARGB_8888);
+                a.pages.add(pg);
+            }
+            app.page = cursor / PER_PAGE;
+            app.cell = cursor % PER_PAGE;
+            cursor += w;
+            c = new Canvas(a.pages.get(app.page));
+            int cx0 = (app.cell % PER_ROW) * CELL, cy0 = (app.cell / PER_ROW) * CELL;
+            if (art != null) { drawArtCell(c, app, art, cx0, cy0); art.recycle(); continue; }
             ResolveInfo ri = null;
             for (Object[] f : found) {
                 ResolveInfo r = (ResolveInfo) f[0];
@@ -116,7 +139,7 @@ public class Apps {
                 if (ri != null && ri.getIconResource() != 0) icon = ri.loadIcon(pm);
                 else if (ri != null && ri.activityInfo.applicationInfo.icon != 0) icon = ri.activityInfo.applicationInfo.loadIcon(pm);
             } catch (Throwable t) { Log.w(LauncherActivity.TAG, "icon " + app.pkg + ": " + t); }
-            drawCell(c, app, icon, (app.cell % PER_ROW) * CELL, (app.cell / PER_ROW) * CELL);
+            drawCell(c, app, icon, cx0, cy0);
         }
         try (java.io.FileWriter fw = new java.io.FileWriter(new java.io.File(ctx.getFilesDir(), "apps.txt"))) {
             for (App x : a.list) fw.write((x.pinned ? "* " : "  ") + (x.vr ? "VR " : "2D ") + x.label + "  " + x.pkg + "/" + x.cls + "\n");
@@ -205,6 +228,47 @@ public class Apps {
             p.setTextAlign(Paint.Align.RIGHT);
             p.setColor(0xffffd36b);
             c.drawText("★", x0 + CELL * 0.92f, y0 + CELL * 0.15f, p);
+        }
+    }
+
+    /** Full-bleed cover art card: the art fills the face (cover-cropped to the tile's shape), name on a soft shade. */
+    static void drawArtCell(Canvas c, App app, Bitmap art, int x0, int y0) {
+        int cw = CELL * (app.wide ? 2 : 1);
+        float faceAspect = app.wide ? WIDE_ASPECT : 1f;          // the cell gets stretched onto this shape
+        float aw = art.getWidth(), ah = art.getHeight();
+        float sw = aw, sh = aw / faceAspect;                      // crop of the art with the face's aspect
+        if (sh > ah) { sh = ah; sw = ah * faceAspect; }
+        android.graphics.Rect src = new android.graphics.Rect((int) ((aw - sw) / 2), (int) ((ah - sh) / 2),
+                (int) ((aw + sw) / 2), (int) ((ah + sh) / 2));
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        c.drawBitmap(art, src, new RectF(x0, y0, x0 + cw, y0 + CELL), p);
+        // tile tint = the art's average colour
+        Bitmap s = Bitmap.createScaledBitmap(art, 8, 8, true);
+        float r = 0, g = 0, b = 0;
+        for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++) { int q = s.getPixel(x, y); r += Color.red(q); g += Color.green(q); b += Color.blue(q); }
+        float[] hsv = new float[3];
+        Color.RGBToHSV((int) (r / 64), (int) (g / 64), (int) (b / 64), hsv);
+        hsv[1] = Math.min(1f, hsv[1] * 1.3f + 0.1f); hsv[2] = Math.max(0.55f, Math.min(0.95f, hsv[2] * 1.2f));
+        app.color = Color.HSVToColor(hsv);
+        // shade + name along the bottom
+        p.setShader(new LinearGradient(x0, y0 + CELL * 0.62f, x0, y0 + CELL, 0x00000000, 0xcc000000, Shader.TileMode.CLAMP));
+        c.drawRect(x0, y0 + CELL * 0.62f, x0 + cw, y0 + CELL, p);
+        p.setShader(null);
+        p.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        p.setTextAlign(Paint.Align.CENTER);
+        float ts = CELL * 0.095f, maxW = cw * 0.86f;
+        p.setTextSize(ts);
+        android.text.TextPaint tp = new android.text.TextPaint(p);
+        String name = TextUtils.ellipsize(app.label, tp, maxW, TextUtils.TruncateAt.END).toString();
+        p.setColor(0xcc000000);
+        c.drawText(name, x0 + cw / 2f + 1.5f, y0 + CELL * 0.90f + 2, p);
+        p.setColor(0xfff4f2ff);
+        c.drawText(name, x0 + cw / 2f, y0 + CELL * 0.90f, p);
+        if (app.pinned) {
+            p.setTextSize(CELL * 0.10f);
+            p.setTextAlign(Paint.Align.RIGHT);
+            p.setColor(0xffffd36b);
+            c.drawText("\u2605", x0 + cw - CELL * 0.07f, y0 + CELL * 0.15f, p);
         }
     }
 

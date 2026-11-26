@@ -56,6 +56,20 @@ public class LauncherActivity extends Activity {
         status.setPadding(12, 6, 12, 6);
         status.setVisibility(View.GONE);
         root.addView(status, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+        // tile style switch, top-right corner: Wide art -> Square art -> Icons
+        styleBtn = new TextView(this);
+        styleBtn.setTextColor(0xfff4e8ff);
+        styleBtn.setTextSize(13);
+        styleBtn.setPadding(22, 8, 22, 10);
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setColor(0x6633264f); bg.setCornerRadius(40); bg.setStroke(2, 0x99ffb3d9);
+        styleBtn.setBackground(bg);
+        styleBtn.setOnClickListener(v -> setStyle((style() + 1) % 3));
+        FrameLayout.LayoutParams sl = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT, android.view.Gravity.TOP | android.view.Gravity.END);
+        sl.setMargins(0, 30, 34, 0);
+        root.addView(styleBtn, sl);
+        updateStyleBtn();
         setContentView(root);
 
         if (checkSelfPermission("android.permission.CAMERA") != 0
@@ -180,6 +194,45 @@ public class LauncherActivity extends Activity {
 
     final Runnable reloadSoon = this::reloadApps;
 
+    // ---------------------------------------------------------------- tile style + cover art
+    TextView styleBtn;
+    static final String[] STYLE_NAMES = {"\u25AD  Wide art", "\u25A2  Square art", "\u25C7  Icons"};
+
+    int style() { return getSharedPreferences("ui", MODE_PRIVATE).getInt("style", Apps.WIDE); }
+
+    void setStyle(int st) {
+        getSharedPreferences("ui", MODE_PRIVATE).edit().putInt("style", st).commit();
+        updateStyleBtn();
+        log("STYLE " + STYLE_NAMES[st]);
+        gl.queueEvent(() -> { pool.flare = Math.max(pool.flare, 0.6f); pool.riseT0 = pool.t + 0.35f; });   // sink, then rise in the new style
+        reloadApps();
+    }
+
+    void updateStyleBtn() { styleBtn.setText(STYLE_NAMES[style()]); }
+
+    Thread artThread;
+    long lastArtSweep = 0;
+
+    /** Fetch/refresh cover art in the background (each app at most daily); reload tiles if any changed. */
+    void artSweep() {
+        long now = System.currentTimeMillis();
+        if (now - lastArtSweep < 3 * 3600_000L || (artThread != null && artThread.isAlive())) return;
+        lastArtSweep = now;
+        final Apps a = pool.apps != null ? pool.apps : pool.pending;
+        if (a == null) { lastArtSweep = 0; gl.postDelayed(this::artSweep, 3000); return; }
+        artThread = new Thread(() -> {
+            java.io.File root = ArtCache.root(this);
+            int changed = 0;
+            for (Apps.App app : a.list) for (String kind : ArtCache.KINDS) {
+                if (ArtCache.refresh(root, app.pkg, kind)) changed++;
+            }
+            log("ART sweep done: " + changed + " new images in " + root);
+            if (changed > 0) runOnUiThread(this::reloadApps);
+        }, "art");
+        artThread.setPriority(Thread.MIN_PRIORITY);
+        artThread.start();
+    }
+
     void launch(Apps.App app) {
         Intent i = new Intent(Intent.ACTION_MAIN).setComponent(app.comp())
                 .addCategory(app.vr ? "com.oculus.intent.category.VR" : Intent.CATEGORY_LAUNCHER)
@@ -204,12 +257,18 @@ public class LauncherActivity extends Activity {
             if (in.hasExtra("dry")) dryLaunch = in.getBooleanExtra("dry", true);
             if (in.hasExtra("reload")) reloadApps();
             if (in.hasExtra("finish")) { finish(); return; }
+            if (in.hasExtra("style")) setStyle(in.getIntExtra("style", 0));
+            if (in.hasExtra("art_sweep")) { lastArtSweep = 0; artSweep(); }
             if (in.hasExtra("shot_ms")) gl.postDelayed(() -> gl.queueEvent(() -> pool.shot = true), in.getIntExtra("shot_ms", 400));
             final Intent i = in;
             gl.queueEvent(() -> {
                 if (i.hasExtra("shot")) pool.shot = true;
                 if (i.hasExtra("scroll")) pool.vel = 0;
                 if (i.hasExtra("scroll")) pool.scroll = i.getFloatExtra("scroll", 0);
+                if (i.hasExtra("scroll")) {
+                    log("SCROLL set " + pool.scroll + " lo " + pool.lo + " hi " + pool.hi + " rows " + pool.rows);
+                    gl.postDelayed(() -> log("SCROLL now " + pool.scroll + " vel " + pool.vel + " dragging " + pool.dragging), 1500);
+                }
                 if (i.hasExtra("wheel")) pool.wheel(i.getFloatExtra("wheel", 1));
                 if (i.hasExtra("hover_x")) { pool.hoverFx = i.getFloatExtra("hover_x", -1); pool.hoverFy = i.getFloatExtra("hover_y", 0.5f); }
                 if (i.hasExtra("resurface")) pool.resurface();
@@ -334,6 +393,7 @@ public class LauncherActivity extends Activity {
         startPosePoll();
         if (pool.cam != null) pool.cam.start(this);
         gl.queueEvent(pool::resurface);
+        gl.postDelayed(this::artSweep, 4000);
         log("onResume");
     }
 

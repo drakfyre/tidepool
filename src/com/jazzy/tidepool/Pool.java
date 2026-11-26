@@ -53,7 +53,8 @@ public class Pool implements GLSurfaceView.Renderer {
     final float[] texM = new float[16], frostHead = new float[7];
     boolean frostHeadValid = false;
     String camTiming = "";
-    Mesh particles, quad, tile;
+    Mesh particles, quad, tile, tileWide;
+    static final float SIZE_K = 0.78f;   // tile size / column pitch
     final long start = SystemClock.uptimeMillis();
     long lastNs = 0;
     float t = 0;
@@ -73,7 +74,10 @@ public class Pool implements GLSurfaceView.Renderer {
     volatile float hoverFx = -1, hoverFy = -1;   // pointer over the panel (fractions), <0 = none
     float riseT0 = -10;                          // entrance: tiles rise out of the water
     int launching = -1;
-    float[] prevZ = new float[0];   // last frame's z per tile, to catch it crossing the surface
+    float[] prevZ = new float[0];
+    int[] tRow = new int[0];
+    float[] tX = new float[0];
+    float[] visHalf = new float[256];   // picking: half-width of each visible tile (local units)   // last frame's z per tile, to catch it crossing the surface
     float launchT0 = 0;
     boolean launchFired = false, launchHold = false, splashed = false;
     float flare = 0;                              // galaxy flare after a launch
@@ -460,10 +464,13 @@ public class Pool implements GLSurfaceView.Renderer {
      * a 45 degree crystal chamfer of width b around the face, straight sides. pos, normal, uv.
      * Sides first and the face last, so blending draws the face over its own edges.
      */
-    static float[] tileMesh(float r, float b, float d, int seg) {
+    static float meshW = 1;   // width of the mesh being built (uv.x spans it)
+
+    static float[] tileMesh(float wd, float r, float b, float d, int seg) {
+        meshW = wd;
         ArrayList<float[]> fr = new ArrayList<>(), ou = new ArrayList<>();   // {x, y, nx, ny}
-        float c = 0.5f - r;
-        float[][] cc = {{c, -c}, {c, c}, {-c, c}, {-c, -c}};
+        float c = 0.5f - r, cxx = wd / 2 - r;
+        float[][] cc = {{cxx, -c}, {cxx, c}, {-cxx, c}, {-cxx, -c}};
         for (int k = 0; k < 4; k++) for (int s = 0; s <= seg; s++) {
             double a = Math.PI / 2 * (k - 1) + Math.PI / 2 * s / seg;
             float nx = (float) Math.cos(a), ny = (float) Math.sin(a);
@@ -495,7 +502,7 @@ public class Pool implements GLSurfaceView.Renderer {
     }
 
     static void vert(ArrayList<Float> o, float x, float y, float z, float nx, float ny, float nz) {
-        o.add(x); o.add(y); o.add(z); o.add(nx); o.add(ny); o.add(nz); o.add(x + 0.5f); o.add(0.5f - y);
+        o.add(x); o.add(y); o.add(z); o.add(nx); o.add(ny); o.add(nz); o.add(x / meshW + 0.5f); o.add(0.5f - y);
     }
 
     static void quad(ArrayList<Float> o, float[][] q) {
@@ -615,7 +622,8 @@ public class Pool implements GLSurfaceView.Renderer {
         if (act != null && act.resumed) act.runOnUiThread(() -> cam.start(act));
         particles = new Mesh(clusterMesh(6000), 6);
         quad = new Mesh(new float[]{-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1}, 2);
-        tile = new Mesh(tileMesh(0.14f, 0.04f, 0.11f, 6), 8);
+        tile = new Mesh(tileMesh(1, 0.14f, 0.04f, 0.11f, 6), 8);
+        tileWide = new Mesh(tileMesh(Apps.WIDE_ASPECT, 0.14f, 0.04f, 0.11f, 6), 8);
         atlas = new int[0];
         if (apps != null && pending == null) pending = apps;   // context lost: upload the atlas again
         apps = null;
@@ -685,7 +693,7 @@ public class Pool implements GLSurfaceView.Renderer {
             float tt = -o[2] / d[2];
             if (tt <= 0) continue;
             float hx = o[0] + tt * d[0], hy = o[1] + tt * d[1];
-            if (Math.abs(hx) <= 0.5f && Math.abs(hy) <= 0.5f && tt < bestT) { bestT = tt; best = visIdx[k]; }
+            if (Math.abs(hx) <= visHalf[k] && Math.abs(hy) <= 0.5f && tt < bestT) { bestT = tt; best = visIdx[k]; }
         }
         return best;
     }
@@ -750,10 +758,27 @@ public class Pool implements GLSurfaceView.Renderer {
         float aspect = W / H;
         cols = Math.max(3, Math.min(8, Math.round(aspect * 3.1f)));
         pitch = (W - 2 * margin) / cols;
-        size = pitch * 0.74f;
+        size = pitch * SIZE_K;
         pop = size * 0.2f;
         drumR = Math.max(H * 0.8f, pitch * 2.5f);
-        rows = (n + cols - 1) / cols;
+        // flow: wide tiles take two columns; each row is centred
+        if (tRow.length != n) { tRow = new int[n]; tX = new float[n]; }
+        int row = 0, used = 0, rowStart = 0;
+        for (int i = 0; i <= n; i++) {
+            int u = i < n ? (apps.list.get(i).wide && cols >= 2 ? 2 : 1) : 0;
+            if (i == n || used + u > cols) {          // close the row: centre it
+                float off = -used / 2f;
+                float acc = 0;
+                for (int k = rowStart; k < i; k++) {
+                    int uk = apps.list.get(k).wide && cols >= 2 ? 2 : 1;
+                    tX[k] = (off + acc + uk / 2f) * pitch; tRow[k] = row; acc += uk;
+                }
+                if (i == n) break;
+                row++; used = 0; rowStart = i;
+            }
+            used += u;
+        }
+        rows = n == 0 ? 0 : row + 1;
         float vh = Math.max(0, (H / 2 - margin - size / 2) / pitch);
         lo = 0;                                           // top row can come all the way to the centre
         hi = Math.max(0, rows - 1);                       // ...and so can the bottom row
@@ -843,15 +868,16 @@ public class Pool implements GLSurfaceView.Renderer {
         if (recordVis && prevZ.length != n) { prevZ = new float[n]; java.util.Arrays.fill(prevZ, Float.NaN); }
         java.util.HashMap<Integer, float[]> cross = recordVis ? new java.util.HashMap<>() : null;   // row*2+dir -> minx,maxx,y,z,speed
         for (int i = 0; i < n; i++) {
-            int row = i / cols, col = i % cols;
+            if (i >= tRow.length) break;
+            int row = tRow[i];
             float th = (scroll - row) * dth;
             if (Math.abs(th) > maxTh) { if (recordVis) prevZ[i] = Float.NaN; continue; }
-            int inRow = Math.min(cols, n - row * cols);
-            float x = (col - (inRow - 1) / 2f) * pitch;
+            float x = tX[i];
+            boolean wide = apps.list.get(i).wide;
             float y = drumR * (float) Math.sin(th);
             float z = pop - drumR * (1 - (float) Math.cos(th));
             // entrance: rise out of the water, staggered from the centre outwards
-            float delay = 0.05f * Math.abs(row - scroll) + 0.035f * Math.abs(col - (inRow - 1) / 2f);
+            float delay = 0.05f * Math.abs(row - scroll) + 0.035f * Math.abs(x / pitch);
             float r = Math.max(0, Math.min(1, (t - riseT0 - delay) / 0.7f));
             float e = r >= 1 ? 1 : 1 + 2.2f * (float) Math.pow(r - 1, 3) + 1.2f * (float) Math.pow(r - 1, 2);   // ease-out-back
             z -= (1 - e) * 0.11f;
@@ -878,12 +904,16 @@ public class Pool implements GLSurfaceView.Renderer {
                     int key = row * 2 + (z < 0 ? 1 : 0);
                     float[] c = cross.get(key);
                     float sp = Math.abs(z - pz) / Math.max(1e-3f, curDt);
-                    if (c == null) cross.put(key, new float[]{x, x, y, z, sp, i == launching ? 1 : 0});
-                    else { c[0] = Math.min(c[0], x); c[1] = Math.max(c[1], x); c[4] = Math.max(c[4], sp); }
+                    float hw = wide ? (pitch + size) / 2 - size / 2 : 0;   // extra reach of a wide tile
+                    if (c == null) cross.put(key, new float[]{x - hw, x + hw, y, z, sp, i == launching ? 1 : 0});
+                    else { c[0] = Math.min(c[0], x - hw); c[1] = Math.max(c[1], x + hw); c[4] = Math.max(c[4], sp); }
                 }
                 prevZ[i] = z;
             }
-            if (recordVis && vis < visIdx.length && z > -0.06f) { visIdx[vis] = i; System.arraycopy(m, 0, visModel[vis], 0, 16); vis++; }
+            if (recordVis && vis < visIdx.length && z > -0.06f) {
+                visIdx[vis] = i; visHalf[vis] = wide ? Apps.WIDE_ASPECT / 2 : 0.5f;
+                System.arraycopy(m, 0, visModel[vis], 0, 16); vis++;
+            }
             if (z < -0.1f) continue;   // fully under: invisible
             float[] d = new float[18];
             d[0] = i; d[1] = z;
@@ -938,11 +968,11 @@ public class Pool implements GLSurfaceView.Renderer {
             Matrix.multiplyMM(mvp, 0, vp, 0, model, 0);
             GLES30.glUniformMatrix4fv(uMVP, 1, false, mvp, 0);
             GLES30.glUniformMatrix4fv(uModel, 1, false, model, 0);
-            GLES30.glUniform4f(uCell, (app.cell % Apps.PER_ROW) * cs, (app.cell / Apps.PER_ROW) * cs, cs, cs);
+            GLES30.glUniform4f(uCell, (app.cell % Apps.PER_ROW) * cs, (app.cell / Apps.PER_ROW) * cs, cs * (app.wide ? 2 : 1), cs);
             int c = app.color;
             GLES30.glUniform3f(uColor, ((c >> 16) & 255) / 255f, ((c >> 8) & 255) / 255f, (c & 255) / 255f);
             GLES30.glUniform1f(uHover, 0);
-            tile.draw();
+            (app.wide ? tileWide : tile).draw();
         }
         GLES30.glDepthMask(true);
         GLES30.glUniform1f(uRefl, 0);
@@ -954,11 +984,11 @@ public class Pool implements GLSurfaceView.Renderer {
             Matrix.multiplyMM(mvp, 0, vp, 0, model, 0);
             GLES30.glUniformMatrix4fv(uMVP, 1, false, mvp, 0);
             GLES30.glUniformMatrix4fv(uModel, 1, false, model, 0);
-            GLES30.glUniform4f(uCell, (app.cell % Apps.PER_ROW) * cs, (app.cell / Apps.PER_ROW) * cs, cs, cs);
+            GLES30.glUniform4f(uCell, (app.cell % Apps.PER_ROW) * cs, (app.cell / Apps.PER_ROW) * cs, cs * (app.wide ? 2 : 1), cs);
             int c = app.color;
             GLES30.glUniform3f(uColor, ((c >> 16) & 255) / 255f, ((c >> 8) & 255) / 255f, (c & 255) / 255f);
             GLES30.glUniform1f(uHover, hoverAmt[i]);
-            tile.draw();
+            (app.wide ? tileWide : tile).draw();
         }
         GLES30.glDisable(GLES30.GL_BLEND);
     }
