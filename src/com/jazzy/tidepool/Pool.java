@@ -249,7 +249,7 @@ public class Pool implements GLSurfaceView.Renderer {
     static final String FROST_FS =
         "#version 300 es\nprecision highp float; precision highp int;\n" +
         "in vec2 vWin; in vec2 vN; out vec4 o;\n" +
-        "uniform sampler2D uBlur; uniform float uHasCam, uSceneDepth, uTime, uFrost, uRim;\n" +
+        "uniform sampler2D uBlur; uniform float uHasCam, uSceneDepth, uTime, uFrost, uRim, uTint;\n" +
         "uniform vec3 uWinO, uWinR, uWinU, uWinN, uEye, uCamHead, uLensT; uniform mat3 uHeadInv, uLensR; uniform vec4 uIntr;\n" +
         "uniform float uTexOn, uBlurMin, uBlurMax, uBlurScale, uBlurShow, uWater, uRefr, uWaterBlur, uBevel; uniform vec2 uHalf;\n" +
         WATER_FN +
@@ -322,6 +322,9 @@ public class Pool implements GLSurfaceView.Renderer {
         "          : blurAt(tuv, uWater > 0.5 ? uWaterBlur : mix(uBlurMin, uBlurMax, rough), gl_FragCoord.xy);\n" +
         "    }\n" +
         "  }\n" +
+        // soft Caribbean-blue water tint (matches the caustics' teal); uTint 0 = none, 1 = default
+        "  if (uHasCam > 0.5) { vec3 tw = vec3(0.86, 1.0, 1.03)*col + vec3(0.0, 0.028, 0.034);\n" +
+        "    col = mix(col, tw, uTint); }\n" +
         "  if (uFrost > 0.5) {\n" +
         "  col = mix(col, vec3(0.82,0.87,0.95), mix(0.04, 0.12, rough)) * 0.9;\n" +   // rougher = milkier            // light milky haze
         "  col += (hash(gl_FragCoord.xy + floor(uTime*24.)) - 0.5) * 0.015;\n" + // fine grain
@@ -1061,6 +1064,7 @@ public class Pool implements GLSurfaceView.Renderer {
         GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uTime"), t);
         GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uFrost"), 1);
         GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uRim"), 0);
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uTint"), waterTint);
         boolean ok = camValid && haveReal && (lastFlags & 12) == 12;
         GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uHasCam"), ok ? 1 : 0);
         if (ok) {
@@ -1109,6 +1113,8 @@ public class Pool implements GLSurfaceView.Renderer {
         GLES30.glUniform4fv(GLES30.glGetUniformLocation(p, "uRip"), 16, ripU, 0);
         GLES30.glUniform2fv(GLES30.glGetUniformLocation(p, "uRipP"), 16, ripPU, 0);
     }
+
+    volatile float waterTint = 1f;   // Caribbean tint strength (tune: --ef tint F)
 
     static final float CAM_ZOOM = 0.750f;   // Jazzy's tuned value in Stereo Window
 
