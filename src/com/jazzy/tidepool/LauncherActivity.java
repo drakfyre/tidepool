@@ -86,6 +86,20 @@ public class LauncherActivity extends Activity {
         sl.setMargins(0, 30, 34, 0);
         root.addView(styleBtn, sl);
         updateStyleBtn();
+        // background switch, top-left corner: Auto (sea unless Fathom is in passthrough) -> Room -> Sea
+        bgBtn = new TextView(this);
+        bgBtn.setTextColor(0xfff4e8ff);
+        bgBtn.setTextSize(13);
+        bgBtn.setPadding(22, 8, 22, 10);
+        android.graphics.drawable.GradientDrawable bg2 = new android.graphics.drawable.GradientDrawable();
+        bg2.setColor(0x6624405f); bg2.setCornerRadius(40); bg2.setStroke(2, 0x9980e0ff);
+        bgBtn.setBackground(bg2);
+        bgBtn.setOnClickListener(v -> setBg((bgMode() + 1) % 3));
+        FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT, android.view.Gravity.TOP | android.view.Gravity.START);
+        bl.setMargins(34, 30, 0, 0);
+        root.addView(bgBtn, bl);
+        updateBgBtn();
         setContentView(root);
 
         if (checkSelfPermission("android.permission.CAMERA") != 0
@@ -241,6 +255,81 @@ public class LauncherActivity extends Activity {
 
     void updateStyleBtn() { styleBtn.setText(STYLE_NAMES[style()]); }
 
+    // ---------------------------------------------------------------- background: room or sea
+    // Fathom's own passthrough state: MrSystemService's dump has "[color:passthrough] ... Running:1" while
+    // the home is in passthrough and Running:0 in a virtual environment (verified 2026-11-26 both ways, and
+    // not affected by our own Camera2 use). SurfaceFlinger's ovrState says the same but needs DUMP.
+    TextView bgBtn;
+    static final String[] BG_NAMES = {"Auto", "\u25D0  Room", "\uD83D\uDC20  Sea"};
+    volatile int ptState = -1;       // debounced: 1 passthrough, 0 virtual environment, -1 unknown
+    volatile int fakePt = -2;        // test: pretend the reading is this (-2 = real)
+    volatile boolean ptRun = false;
+    Thread ptThread;
+    String ptErr = null;
+
+    int bgMode() { return getSharedPreferences("ui", MODE_PRIVATE).getInt("bg", 0); }
+
+    void setBg(int m) {
+        getSharedPreferences("ui", MODE_PRIVATE).edit().putInt("bg", m).commit();
+        log("BG " + BG_NAMES[m]);
+        applyBg();
+    }
+
+    boolean seaNow() { int m = bgMode(); return m == 2 || (m == 0 && ptState == 0); }
+
+    void updateBgBtn() {
+        int m = bgMode();
+        bgBtn.setText(m == 0 ? (seaNow() ? "Auto \u00B7 \uD83D\uDC20 Sea" : "Auto \u00B7 \u25D0 Room") : BG_NAMES[m]);
+    }
+
+    /** Sea or room, and hold the passthrough camera only while the room is showing. */
+    void applyBg() {
+        boolean sea = seaNow();
+        pool.aquaTarget = sea ? 1 : 0;
+        updateBgBtn();
+        if (pool.cam == null || !resumed) return;
+        if (sea) gl.queueEvent(() -> { pool.cam.stop(); pool.camValid = false; });
+        else pool.cam.start(this);
+    }
+
+    static int readPassthrough() throws Exception {
+        Process pr = new ProcessBuilder("/system/bin/dumpsys", "MrSystemService").redirectErrorStream(true).start();
+        int r = -1;
+        try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(pr.getInputStream()))) {
+            for (String l; (l = br.readLine()) != null; ) {
+                if (!l.contains("[color:passthrough]")) continue;
+                int i = l.indexOf("Running:");
+                if (i >= 0 && i + 8 < l.length()) r = l.charAt(i + 8) == '1' ? 1 : 0;
+            }
+        }
+        pr.waitFor();
+        return r;
+    }
+
+    void startPtWatch() {
+        if (ptRun) return;
+        ptRun = true;
+        ptThread = new Thread(() -> {
+            int last = -3;
+            while (ptRun) {
+                int r;
+                try { r = fakePt != -2 ? fakePt : readPassthrough(); }
+                catch (Throwable e) { r = -1; if (ptErr == null) { ptErr = String.valueOf(e); log("PT read failed: " + e); } }
+                if (r == last && r != ptState) {      // two readings in a row
+                    ptState = r;
+                    log("PASSTHROUGH " + (r == 1 ? "on" : r == 0 ? "off (virtual environment)" : "unknown"));
+                    runOnUiThread(this::applyBg);
+                }
+                last = r;
+                try { Thread.sleep(1000); } catch (InterruptedException e) { break; }
+            }
+        }, "ptwatch");
+        ptThread.setPriority(Thread.MIN_PRIORITY);
+        ptThread.start();
+    }
+
+    void stopPtWatch() { ptRun = false; if (ptThread != null) ptThread.interrupt(); }
+
     Thread artThread;
     long lastArtSweep = 0;
 
@@ -289,6 +378,8 @@ public class LauncherActivity extends Activity {
             if (in.hasExtra("reload")) reloadApps();
             if (in.hasExtra("finish")) { finish(); return; }
             if (in.hasExtra("style")) setStyle(in.getIntExtra("style", 0));
+            if (in.hasExtra("bg")) setBg(in.getIntExtra("bg", 0));            // 0 auto, 1 room, 2 sea
+            if (in.hasExtra("fake_pt")) fakePt = in.getIntExtra("fake_pt", -2);   // -2 = real reading
             if (in.hasExtra("dump_vw")) dumpVw();
             if (in.hasExtra("resize_w")) requestResize(in.getIntExtra("resize_w", 0), in.getIntExtra("resize_h", 0));
             if (in.hasExtra("art_sweep")) { lastArtSweep = 0; artSweep(); }
@@ -323,7 +414,8 @@ public class LauncherActivity extends Activity {
         public void run() {
             if (debug) status.setText(String.format("Tidepool  %d apps  cols %d rows %d  scroll %.2f  hovered %d\n%s  %s\n%s\n%s",
                     pool.apps == null ? 0 : pool.apps.list.size(), pool.cols, pool.rows, pool.scroll, pool.hovered,
-                    pool.headInfo, pool.camTiming, pool.cam != null ? pool.cam.info : "", HeadTracker.status()));
+                    pool.headInfo, pool.camTiming, (pool.cam != null ? pool.cam.info : "") + "  passthrough " + ptState
+                    + (ptErr != null ? " (" + ptErr + ")" : "") + " sea " + String.format("%.2f", pool.aqua), HeadTracker.status()));
             gl.postDelayed(this, 500);
         }
     };
@@ -453,7 +545,7 @@ public class LauncherActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
         gl.queueEvent(() -> { if (pool.cam != null) pool.cam.stop(); });
-        gl.postDelayed(() -> { if (pool.cam != null && resumed) pool.cam.start(this); }, 300);
+        gl.postDelayed(() -> { if (pool.cam != null && resumed) applyBg(); }, 300);
     }
 
     @Override
@@ -463,7 +555,8 @@ public class LauncherActivity extends Activity {
         gl.onResume();
         HeadTracker.start(this);     // no-op if running; revives a lost session
         startPosePoll();
-        if (pool.cam != null) pool.cam.start(this);
+        startPtWatch();
+        applyBg();
         gl.queueEvent(pool::resurface);
         gl.postDelayed(this::artSweep, 4000);
         log("onResume");
@@ -473,6 +566,7 @@ public class LauncherActivity extends Activity {
     protected void onPause() {
         resumed = false;
         poseRunning = false;
+        stopPtWatch();
         // a resident launcher must let go of the passthrough camera and the tracker for the app it opened
         if (pool.cam != null) pool.cam.stop();
         HeadTracker.stop(this);

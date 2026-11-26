@@ -15,6 +15,14 @@ VR category, plus "Library (classic)") is a crystal tile on a rolodex drum float
   square art from the OculusDB store mirror (720x720). Both are cached FOREVER in /sdcard/Tidepool/art/<pkg>/
   (every version kept as kind-date-sha8.ext, newest wins; rechecked daily, misses weekly). Needs
   `appops set com.jazzy.tidepool MANAGE_EXTERNAL_STORAGE allow`, else it caches in the app's files/art.
+- **The sea** (0.3): when Fathom is NOT in passthrough, the room behind the water becomes open sea: sun
+  shafts, a sandy floor with caustics, rising bubble streams, and fish (clownfish, yellow + blue tangs,
+  sparkly pink "Jazzy fish", glassfish schools, a big grouper far back) swimming in real 3D behind the glass.
+  The panel is a window, not a tank: fish swim in and out past its edges. Tapping the water or a tile
+  splashing down startles the fish nearby. Room <-> sea crossfades in 1.2 s; the camera is released in sea mode.
+  Top-left button: Auto -> Room -> Sea (prefs ui.bg). Auto reads `dumpsys MrSystemService`
+  (`[color:passthrough] ... Running:1` = passthrough; no permission needed, not affected by our own Camera2
+  use; SurfaceFlinger's ovrState says the same but needs DUMP), once a second while resumed, 2 readings to switch.
 - Starts itself after boot (BootReceiver), once the overlay app-op is granted.
 
 ## Build + install (no Gradle)
@@ -30,6 +38,8 @@ The app must be opened once after install (stopped apps get no boot broadcast).
     am broadcast -a com.jazzy.tidepool.TUNE -p com.jazzy.tidepool --ez debug true    # status overlay
       --ez dry true (taps don't really launch)  --ef tap_x F --ef tap_y F  --ef hover_x F --ef hover_y F
       --ef wheel F  --ef scroll ROWS  --ez shot true | --ei shot_ms N  --ez reload true  --ez finish true  --ei style 0|1|2  --ez art_sweep true
+      --ei bg 0|1|2 (auto/room/sea)  --ei fake_pt 0|1 (pretend passthrough off/on; -2 = real)
     am broadcast -a com.jazzy.tidepool.TEST_BOOT -p com.jazzy.tidepool   # boot path, from the background
     ./tools-shot.sh [TUNE extras]   # app's own GL frame -> shot.png / shot-left.png
+FPS + sea state go to logcat every 5 s (`logcat -s Tidepool:I | grep FPS`); taps log STARTLE counts.
 Logs persist in files/log.txt; app list in files/apps.txt (`run-as com.jazzy.tidepool cat files/...`).

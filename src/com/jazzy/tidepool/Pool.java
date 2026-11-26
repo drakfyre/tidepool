@@ -22,7 +22,8 @@ import javax.microedition.khronos.opengles.GL10;
 /**
  * Tidepool's renderer. Same stereo set-up as Stereo Window: window coordinates in metres, the glass
  * is z = 0, the viewer at +z, one off-axis frustum per eye through the real (head-tracked) panel.
- * Layers: the water on the glass (refracted passthrough + crystal bevel), the galaxy behind it,
+ * Layers: the water on the glass (refracted passthrough, or the sea when not in passthrough, + crystal
+ * bevel), the fish (Aquarium) and the galaxy behind it,
  * and the app tiles on a rolodex drum whose front row floats just out of the water.
  */
 public class Pool implements GLSurfaceView.Renderer {
@@ -91,6 +92,18 @@ public class Pool implements GLSurfaceView.Renderer {
     final float[] ce = {0, 0, 0.9f};
     volatile boolean shot = false, debug = false;
 
+    // ---------------------------------------------------------------- the sea (not in passthrough)
+    final Aquarium aquarium = new Aquarium();
+    volatile float aquaTarget = 0;   // 1 = sea behind the glass, 0 = the room (passthrough camera)
+    float aqua = 0, aquaWait = 0;    // crossfade 0..1; time spent waiting for a fresh camera frame
+    float streamT = 2, streamLeft = 0, streamEmit = 0, sx, sy, sz;   // rising bubble streams
+    static final float FLOOR_Y = -0.75f;
+    // the sea is levelled to the panel: rotated about x so the (slowly averaged) look at the panel's
+    // centre is horizontal, wherever the panel sits; head moves still give full parallax
+    final float[] eyeAvg = {0, 0, 0.9f};
+    boolean eyeAvgInit = false;
+    float seaC = 1, seaS = 0;
+
     // ripples on the water: x, y (metres on the glass), start time, half-length (spans); strength, scale.
     // Slots 0-9 for tile/tap ripples, 10-15 for the little drip/bubble rings so those never evict the big ones.
     final float[] rip = new float[64], ripP = new float[32];
@@ -148,7 +161,12 @@ public class Pool implements GLSurfaceView.Renderer {
             pl[i] -= dt;
             boolean dead = pl[i] <= 0;
             float x = pp[i * 3], y = pp[i * 3 + 1];
-            if (ptype[i] == 0) {           // bubble: wobbles up to the surface (toward you), pops
+            if (ptype[i] == 2) {           // sea bubble: wobbles upward and away through the window
+                pv[i * 3] = 0.008f * (float) Math.sin(t * 5 + i * 1.3f);
+                pv[i * 3 + 2] = 0.004f * (float) Math.cos(t * 4 + i * 2.1f);
+                pv[i * 3 + 1] += dt * 0.01f;
+                if (aqua < 0.05f) dead = true;
+            } else if (ptype[i] == 0) {           // bubble: wobbles up to the surface (toward you), pops
                 pv[i * 3] = 0.012f * (float) Math.sin(t * 7 + i * 1.3f);
                 pv[i * 3 + 1] = 0.012f * (float) Math.cos(t * 6 + i * 2.1f);
                 pv[i * 3 + 2] += dt * 0.04f;
@@ -249,16 +267,11 @@ public class Pool implements GLSurfaceView.Renderer {
     static final String FROST_FS =
         "#version 300 es\nprecision highp float; precision highp int;\n" +
         "in vec2 vWin; in vec2 vN; out vec4 o;\n" +
-        "uniform sampler2D uBlur; uniform float uHasCam, uSceneDepth, uTime, uFrost, uRim, uTint, uAmp, uGlow;\n" +
-        "uniform vec3 uWinO, uWinR, uWinU, uWinN, uEye, uCamHead, uLensT; uniform mat3 uHeadInv, uLensR; uniform vec4 uIntr;\n" +
-        "uniform float uTexOn, uBlurMin, uBlurMax, uBlurScale, uBlurShow, uWater, uRefr, uWaterBlur, uBevel; uniform vec2 uHalf;\n" +
+        "uniform sampler2D uBlur; uniform float uHasCam, uSceneDepth, uTime, uTint, uAmp, uGlow, uAqua, uFloorY;\n" +
+        "uniform vec3 uWinO, uWinR, uWinU, uWinN, uEye, uEyeW, uEyeAvg, uCamHead, uLensT; uniform mat3 uHeadInv, uLensR; uniform vec4 uIntr;\n" +
+        "uniform float uRefr, uWaterBlur, uBevel; uniform vec2 uHalf, uSeaRot;\n" +
         WATER_FN +
-        "float hgt(vec2 q){ return vn(q*55.)*0.65 + vn(RA*q*140.+7.3)*0.27 + vn(RB*q*380.+2.1)*0.08; }\n" +
         "float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233)))*43758.5453); }\n" +
-        // blur ("roughness") map: soft patches of smooth vs frosted glass, uBlurScale m across, 0..1
-        "float bmap(vec2 q){ q /= uBlurScale; float n = vn(q+3.7)*0.62 + vn(RA*q*2.7+1.3)*0.28 + vn(RB*q*7.3+5.9)*0.10;\n" +
-        "  return smoothstep(0.30, 0.70, n); }\n" +
-        // variable blur: mip level from the map, 8 rotated disc taps at that level so it stays smooth
         "vec3 blurAt(vec2 uv, float lod, vec2 fc){\n" +
         "  float r = exp2(lod) * 0.9 / 1024.; float a0 = hash(fc)*6.2832; vec3 c = textureLod(uBlur, uv, lod).rgb;\n" +
         "  for (int i = 0; i < 8; i++) { float a = a0 + float(i)*2.39996; float rr = r*sqrt((float(i)+0.5)/8.);\n" +
@@ -269,70 +282,70 @@ public class Pool implements GLSurfaceView.Renderer {
         "  vec3 pc = uLensR*(uHeadInv*(Q - uCamHead) - uLensT); if (pc.z <= 0.05) return vec2(-1.);\n" +
         "  vec2 uv = vec2(uIntr.x*pc.x/pc.z + uIntr.z, uIntr.y*pc.y/pc.z + uIntr.w);\n" +
         "  return clamp(vec2(uv.x, 1.-uv.y), 0.01, 0.99); }\n" +
+        // the sea behind the glass (not in passthrough): window-space ray -> light from above, sun shafts,
+        // a sandy floor with caustics fading into the blue
+        Aquarium.SEA_GRAD +
+        "float caus(vec2 p){ float a = 1. - abs(vn(p + vec2(uTime*0.35, uTime*0.2))*2. - 1.);\n" +
+        "  float b = 1. - abs(vn(RA*p*1.4 - vec2(uTime*0.25, uTime*0.31))*2. - 1.); return pow(a, 7.) + pow(b, 7.)*0.8; }\n" +
+        "vec3 sea(vec3 d){ d = seaLevel(normalize(d));\n" +
+        "  vec3 c = seaGrad(d);\n" +
+        "  const vec3 S = vec3(0.2297, 0.9186, -0.3215);\n" +
+        "  float sd = max(dot(d, S), 0.);\n" +
+        "  c += vec3(0.55,0.85,0.85)*pow(sd, 20.)*0.45 + vec3(0.06,0.18,0.2)*pow(sd, 3.);\n" +
+        "  vec3 ax = normalize(cross(S, vec3(0.,0.,1.))), ay = cross(S, ax);\n" +
+        "  float an = atan(dot(d, ay), dot(d, ax)); vec2 cs = vec2(cos(an), sin(an));\n" +
+        "  float r1 = vn(cs*7. + vec2(uTime*0.11, 3.1)), r2 = vn(cs*15. + vec2(-uTime*0.17, 9.7));\n" +
+        "  c += vec3(0.20,0.45,0.48) * smoothstep(0.45, 1.0, r1*0.6 + r2*0.5) * smoothstep(0.0, 0.85, sd) * 0.6;\n" +
+        "  if (d.y < -0.01) { vec3 e = seaLevel(uEyeW - uEyeAvg); float tt = (uFloorY - e.y)/d.y; vec2 fp = (e + d*tt).xz;\n" +
+        "    float n = vn(fp*2.3)*0.6 + vn(fp*7.)*0.3 + vn(RB*fp*19.)*0.1;\n" +
+        "    vec3 sand = mix(vec3(0.16,0.20,0.19), vec3(0.42,0.44,0.36), n) + caus(fp*3.)*vec3(0.22,0.42,0.42);\n" +
+        "    c = mix(c, sand*vec3(0.55,0.85,0.9), exp(-tt*0.4)*smoothstep(-0.01, -0.06, d.y)); }\n" +
+        "  return c; }\n" +
         "void main(){\n" +
-        "  vec3 col = vec3(0.10,0.11,0.16); float spec = 0.;\n" +
-        "  float rough = uWater > 0.5 ? 0. : bmap(vWin) * uTexOn;\n" +   // water: no blur map, clear
-        "  if (uHasCam > 0.5) {\n" +
-        "    vec3 P = uWinO + uWinR*vWin.x + uWinU*vWin.y;\n" +             // point on the glass (world)
-        "    const float e = 0.0012;\n" +
-        "    vec2 g = vec2(hgt(vWin+vec2(e,0.)) - hgt(vWin-vec2(e,0.)), hgt(vWin+vec2(0.,e)) - hgt(vWin-vec2(0.,e))) * uTexOn;\n" +
-        "    vec3 d = normalize(P - uEye) + (uWinR*g.x + uWinU*g.y) * 0.03;\n" + // the bumps bend the ray
-        "    vec3 Nn = normalize(uWinN - (uWinR*g.x + uWinU*g.y) * 1.6);\n" +
-        "    float shin = mix(120., 30., rough), sAmt = mix(0.22, 0.10, rough);\n" +
-        "    if (uWater > 0.5) {\n" +                                      // water: real slope bends the ray
-        "      const float w = 0.0015;\n" +
-        "      vec2 sl = vec2(wh(vWin+vec2(w,0.)) - wh(vWin-vec2(w,0.)), wh(vWin+vec2(0.,w)) - wh(vWin-vec2(0.,w))) / (2.*w) * uTexOn;\n" +
-        "      d = normalize(P - uEye) + (uWinR*sl.x + uWinU*sl.y) * uRefr;\n" +
-        "      Nn = normalize(uWinN - (uWinR*sl.x + uWinU*sl.y) * 1.5);\n" +
-        "      shin = mix(220., 40., rough); sAmt = mix(0.30, 0.12, rough);\n" +
-        "    }\n" +
-        // crystal bevel: two flat cut facets around the edge (steep outer, shallow inner), mitred corners
-        "    float bev = 0., line = 0.; vec3 bend = vec3(0.);\n" +
-        "    vec2 ed = uHalf - abs(vWin); float dm = min(ed.x, ed.y);\n" +
-        "    if (uBevel > 0. && dm < uBevel) {\n" +
-        "      bev = 1.;\n" +
-        // inner: flat facet (hard ridge where it meets the water). outer: rounded bullnose whose slope
-        // starts at the facet's (no crease) and rolls over toward the edge
-        "      float ro = uBevel*0.45, u = clamp((ro - dm)/ro, 0., 1.);\n" +
-        "      float s = dm < ro ? tan(mix(0.398, 1.25, u)) : 0.42;\n" +
-        "      vec2 dir = ed.x < ed.y ? vec2(sign(vWin.x), 0.) : vec2(0., sign(vWin.y));\n" +
-        "      vec2 bs = -dir * s;\n" +                                         // falls away outward
-        "      bend = -(uWinR*dir.x + uWinU*dir.y) * min(s, 1.0) * 0.17;\n" +   // refraction capped: stays in the camera view
-        "      d = normalize(P - uEye) + bend;\n" +
-        "      Nn = normalize(uWinN - (uWinR*bs.x + uWinU*bs.y));\n" +
-        "      shin = 400.; sAmt = 0.6;\n" +
-        "      float lw = 0.0006;\n" +                                       // crisp ridge lines
-        "      line = max(1. - smoothstep(0., lw, abs(dm - uBevel)),\n" +                    // the hard inner edge
-        "                 (1. - smoothstep(0., lw, abs(ed.x - ed.y))) * (dm < ro ? 0.4 : 1.));\n" + // corner seams
-        "      line += u*u*0.15;\n" +                                                          // rounded rim catches light
-        "    }\n" +
-        "    vec3 L = normalize(uWinU*0.65 - uWinR*0.35 + uWinN*0.7);\n" +
-        "    vec3 V = normalize(uEye - P);\n" +
-        "    spec = pow(max(dot(Nn, normalize(L+V)), 0.), shin) * sAmt * uTexOn;\n" +
+        "  vec3 Pw = vec3(vWin, 0.), V0 = normalize(Pw - uEyeW);\n" +      // everything in window space
+        "  const float w = 0.0015;\n" +
+        "  vec2 sl = vec2(wh(vWin+vec2(w,0.)) - wh(vWin-vec2(w,0.)), wh(vWin+vec2(0.,w)) - wh(vWin-vec2(0.,w))) / (2.*w);\n" +
+        "  vec3 dw = V0 + vec3(sl*uRefr, 0.), Nw = normalize(vec3(-sl*1.5, 1.));\n" +   // the water's slope bends the ray
+        "  float shin = 220., sAmt = 0.30;\n" +
+        // crystal bevel: a flat cut facet (hard ridge where it meets the water) and a rounded bullnose
+        // whose slope starts at the facet's and rolls over toward the edge; mitred corners
+        "  float bev = 0., line = 0.; vec3 bend = vec3(0.);\n" +
+        "  vec2 ed = uHalf - abs(vWin); float dm = min(ed.x, ed.y);\n" +
+        "  if (uBevel > 0. && dm < uBevel) {\n" +
+        "    bev = 1.;\n" +
+        "    float ro = uBevel*0.45, u = clamp((ro - dm)/ro, 0., 1.);\n" +
+        "    float s = dm < ro ? tan(mix(0.398, 1.25, u)) : 0.42;\n" +
+        "    vec2 dir = ed.x < ed.y ? vec2(sign(vWin.x), 0.) : vec2(0., sign(vWin.y));\n" +
+        "    bend = -vec3(dir, 0.) * min(s, 1.0) * 0.17;\n" +              // refraction capped: stays in the camera view
+        "    dw = V0 + bend; Nw = normalize(vec3(dir*s, 1.));\n" +
+        "    shin = 400.; sAmt = 0.6;\n" +
+        "    float lw = 0.0006;\n" +
+        "    line = max(1. - smoothstep(0., lw, abs(dm - uBevel)),\n" +
+        "               (1. - smoothstep(0., lw, abs(ed.x - ed.y))) * (dm < ro ? 0.4 : 1.));\n" +
+        "    line += u*u*0.15;\n" +
+        "  }\n" +
+        "  vec3 L = normalize(vec3(-0.35, 0.65, 0.7));\n" +
+        "  float spec = pow(max(dot(Nw, normalize(L - V0)), 0.), shin) * sAmt;\n" +
+        "  vec3 col = vec3(0.10,0.11,0.16);\n" +
+        "  if (uHasCam > 0.5 && uAqua < 0.999) {\n" +                       // the room through the water
+        "    mat3 W2 = mat3(uWinR, uWinU, uWinN); vec3 P = uWinO + W2*Pw, d = W2*dw;\n" +
         "    vec2 tuv = proj(P, d);\n" +
         "    if (bev > 0.5) {\n" +                                          // prism: R/G/B bend slightly differently
-        "      vec3 d0 = d - bend;\n" +
-        "      vec2 ur = proj(P, d0 + bend*0.93), ub = proj(P, d0 + bend*1.07);\n" +
-        "      float lod = uWater > 0.5 ? uWaterBlur : 0.5;\n" +
+        "      vec3 bw = W2*bend, d0 = d - bw;\n" +
+        "      vec2 ur = proj(P, d0 + bw*0.93), ub = proj(P, d0 + bw*1.07);\n" +
         "      if (tuv.x >= 0. && ur.x >= 0. && ub.x >= 0.)\n" +
-        "        col = vec3(textureLod(uBlur, ur, lod).r, textureLod(uBlur, tuv, lod).g, textureLod(uBlur, ub, lod).b);\n" +
+        "        col = vec3(textureLod(uBlur, ur, uWaterBlur).r, textureLod(uBlur, tuv, uWaterBlur).g, textureLod(uBlur, ub, uWaterBlur).b);\n" +
         "      col = col*1.06 + vec3(0.015, 0.02, 0.03) + line*0.28;\n" +
-        "    } else if (tuv.x >= 0.) {\n" +
-        "      col = uTexOn < 0.5 ? texture(uBlur, tuv).rgb\n" +
-        "          : blurAt(tuv, uWater > 0.5 ? uWaterBlur : mix(uBlurMin, uBlurMax, rough), gl_FragCoord.xy);\n" +
-        "    }\n" +
+        "    } else if (tuv.x >= 0.) col = blurAt(tuv, uWaterBlur, gl_FragCoord.xy);\n" +
+        // "amplified" passthrough (soft exposure curve) + soft Caribbean-blue tint
+        "    col = mix(col, (1. - exp(-col*1.6)) / (1. - exp(-1.6)), uAmp);\n" +
+        "    col = mix(col, vec3(0.86, 1.0, 1.03)*col + vec3(0.0, 0.028, 0.034), uTint);\n" +
         "  }\n" +
-        // soft Caribbean-blue water tint (matches the caustics' teal); uTint 0 = none, 1 = default
-        // "amplified" passthrough: lift darks and mids, keep whites (soft exposure curve)
-        "  if (uHasCam > 0.5) { col = mix(col, (1. - exp(-col*1.6)) / (1. - exp(-1.6)), uAmp);\n" +
-        "    vec3 tw = vec3(0.86, 1.0, 1.03)*col + vec3(0.0, 0.028, 0.034);\n" +
-        "    col = mix(col, tw, uTint); }\n" +
-        "  if (uFrost > 0.5) {\n" +
-        "  col = mix(col, vec3(0.82,0.87,0.95), mix(0.04, 0.12, rough)) * 0.9;\n" +   // rougher = milkier            // light milky haze
-        "  col += (hash(gl_FragCoord.xy + floor(uTime*24.)) - 0.5) * 0.015;\n" + // fine grain
-        "  float e = max(abs(vN.x), abs(vN.y));\n" +
-        "  col += smoothstep(0.93, 1.0, e) * 0.10 * uRim;\n" +
-        "  }\n" +                          // bright glass edge
+        "  if (uAqua > 0.001) {\n" +                                        // the sea
+        "    vec3 a = bev > 0.5 ? vec3(sea(dw - bend*0.07).r, sea(dw).g, sea(dw + bend*0.07).b)*1.06 + line*0.22 : sea(dw);\n" +
+        "    col = mix(col, a, uAqua); }\n" +
+        "  col = mix(col, mix(col, vec3(0.82,0.87,0.95), 0.04) * 0.9, 1. - uAqua);\n" +   // light milky haze on the room
+        "  col += (hash(gl_FragCoord.xy + floor(uTime*24.)) - 0.5) * 0.015;\n" +           // fine grain
         "  col += spec;\n" +
         // bevel glow: soft light inside the crystal band, a bright inner edge, a halo bleeding onto
         // the water, with a slow shimmer travelling around the frame
@@ -340,7 +353,6 @@ public class Pool implements GLSurfaceView.Renderer {
         "    float band = step(dg, uBevel), edge = exp(-abs(dg - uBevel)/0.0022), halo = step(uBevel, dg)*exp(-(dg - uBevel)/0.011);\n" +
         "    float sh = 0.8 + 0.2*sin(uTime*1.4 - (vWin.x*1.3 + vWin.y)*9.);\n" +
         "    col += uGlow * vec3(0.35, 0.92, 1.0) * (band*0.16 + edge*0.42 + halo*0.2 + band*smoothstep(uBevel*0.6, 0., dg)*0.18) * sh; }\n" +
-        "  if (uBlurShow > 0.5) col = mix(col, vec3(rough, 0.2, 1.-rough), 0.5);\n" +   // debug: show the map
         "  o = vec4(col, 1.); }\n";
 
     static final String TILE_VS =
@@ -409,7 +421,7 @@ public class Pool implements GLSurfaceView.Renderer {
         "void main(){ vec2 q = gl_PointCoord*2.-1.; float r = length(q); if (r > 1.) discard;\n" +
         "  float fade = smoothstep(0., 0.15, vInfo.y);\n" +
         "  float hl = smoothstep(0.35, 0., length(q - vec2(-0.35, -0.35)));\n" +
-        "  if (vInfo.x < 0.5) {\n" +                                     // bubble: thin bright rim + glint
+        "  if (vInfo.x < 0.5 || vInfo.x > 1.5) {\n" +                     // bubble: thin bright rim + glint
         "    float rim = smoothstep(0.62, 0.86, r) * smoothstep(1.0, 0.9, r);\n" +
         "    float a = (rim*0.7 + hl*0.8 + 0.06) * fade;\n" +
         "    o = vec4(vec3(0.75, 0.95, 1.0)*a, a*0.9);\n" +
@@ -630,7 +642,8 @@ public class Pool implements GLSurfaceView.Renderer {
         if (cam != null) cam.stop();
         cam = new CamFeed(oesTex);
         camValid = false;
-        if (act != null && act.resumed) act.runOnUiThread(() -> cam.start(act));
+        if (act != null && act.resumed) act.runOnUiThread(act::applyBg);   // starts the camera unless it's the sea
+        aquarium.init();
         particles = new Mesh(clusterMesh(6000), 6);
         quad = new Mesh(new float[]{-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1}, 2);
         tile = new Mesh(tileMesh(1, 0.14f, 0.04f, 0.11f, 6), 8);
@@ -711,7 +724,10 @@ public class Pool implements GLSurfaceView.Renderer {
 
     void press(float fx, float fy) {
         pressed = launching >= 0 ? -1 : pick(fx, fy);
-        if (pressed < 0) ripple(fx, fy, 1f);   // tap the open water
+        if (pressed < 0) {   // tap the open water: ripple, and the fish nearby dart away
+            ripple(fx, fy, 1f);
+            aquarium.startle((fx - 0.5f) * lastW, (0.5f - fy) * lastH, 1f);
+        }
     }
 
     void release(boolean tap) {
@@ -725,7 +741,8 @@ public class Pool implements GLSurfaceView.Renderer {
     }
 
     // ---------------------------------------------------------------- frame
-    float curDt = 0.016f;
+    float curDt = 0.016f, fps = 0;
+    long fpsT0 = 0; int fpsN = 0;
 
     @Override
     public void onDrawFrame(GL10 unused) {
@@ -733,6 +750,11 @@ public class Pool implements GLSurfaceView.Renderer {
         float dt = lastNs == 0 ? 0.016f : Math.min(0.1f, (ns - lastNs) / 1e9f);
         lastNs = ns;
         curDt = dt;
+        fpsN++;
+        if (ns - fpsT0 > 5_000_000_000L) {   // frame rate, to logcat (tag Tidepool) every 5 s
+            fps = fpsN * 1e9f / (ns - fpsT0); fpsN = 0; fpsT0 = ns;
+            Log.i(TAG, String.format("FPS %.1f sea %.2f fish %d", fps, aqua, aquarium.fish.size()));
+        }
         t = (SystemClock.uptimeMillis() - start) / 1000f;
         takeApps();
         int[] q = new int[1];
@@ -814,6 +836,7 @@ public class Pool implements GLSurfaceView.Renderer {
         galYaw += dt * (0.12f + spin * 0.35f + flare * 2.5f);
         flare *= (float) Math.exp(-dt * 1.4f);
         stepParticles(dt);
+        stepSea(dt);
         // hover follows the pointer
         int hv = -1;
         if (!dragging && hoverFx >= 0 && launching < 0) hv = pick(hoverFx, hoverFy);
@@ -835,13 +858,46 @@ public class Pool implements GLSurfaceView.Renderer {
             if (u > 0.22f && !splashed) {                      // it hits the water
                 splashed = true;
                 float[] c = tileCentre(launching);
-                if (c != null) { rippleM(c[0], c[1], 1.6f); rippleM(c[0] + 0.004f, c[1] - 0.003f, 0.9f); }
+                if (c != null) { rippleM(c[0], c[1], 1.6f); rippleM(c[0] + 0.004f, c[1] - 0.003f, 0.9f); aquarium.startle(c[0], c[1], 1.5f); }
                 flare = 1;
             }
             if (u >= 1 && !launchFired && apps != null) {
                 launchFired = true; launchHold = true;
                 final Apps.App app = apps.list.get(launching);
                 act.runOnUiThread(() -> act.launch(app));
+            }
+        }
+    }
+
+    void stepSea(float dt) {
+        float tgt = aquaTarget;
+        if (tgt < aqua && !camValid && aquaWait < 3) { aquaWait += dt; tgt = aqua; }   // wait for the room's first frame
+        else if (tgt >= aqua) aquaWait = 0;
+        float sp = dt / 1.2f;
+        aqua = tgt > aqua ? Math.min(tgt, aqua + sp) : Math.max(tgt, aqua - sp);
+        float ka = eyeAvgInit ? 1 - (float) Math.exp(-dt / 4) : 1;
+        eyeAvgInit = true;
+        for (int k = 0; k < 3; k++) eyeAvg[k] += (ce[k] - eyeAvg[k]) * ka;
+        double th = Math.atan2(eyeAvg[1], Math.max(0.1f, eyeAvg[2]));
+        seaC = (float) Math.cos(th); seaS = (float) Math.sin(th);
+        if (aqua <= 0) return;
+        aquarium.step(dt, t, lastW, lastH, ce);
+        // now and then a stream of bubbles rises from somewhere below the window
+        streamT -= dt;
+        if (streamT <= 0 && streamLeft <= 0) {
+            streamT = 3 + rnd.nextFloat() * 6;
+            streamLeft = 2 + rnd.nextFloat() * 3;
+            sz = -0.25f - rnd.nextFloat() * 1.0f;
+            sx = (rnd.nextFloat() * 2 - 1) * aquarium.halfW(sz) * 0.85f;
+            sy = -aquarium.halfH(sz) - 0.03f;
+        }
+        if (streamLeft > 0) {
+            streamLeft -= dt; streamEmit -= dt;
+            if (streamEmit <= 0) {
+                streamEmit = 0.06f + rnd.nextFloat() * 0.12f;
+                float life = (2 * aquarium.halfH(sz) + 0.1f) / 0.07f;
+                spawn(2, sx + (rnd.nextFloat() - .5f) * 0.01f, sy, sz, 0, 0.05f + rnd.nextFloat() * 0.03f, 0, life,
+                      0.7f + rnd.nextFloat() * 1.3f);
             }
         }
     }
@@ -862,6 +918,7 @@ public class Pool implements GLSurfaceView.Renderer {
         Matrix.translateM(view, 0, -ex, -ey, -ez);
         Matrix.multiplyMM(vp, 0, proj, 0, view, 0);
         drawWater(W, H, ex, ey, ez);
+        aquarium.draw(vp, ex, ey, ez, t, aqua, seaC, seaS, W, H, 0.02f);
         drawGalaxy(ex, ey, ez, H);
         drawTiles(ex, ey, ez, W, H, recordVis);
         drawParticles(ex, ey, ez, H);
@@ -952,7 +1009,7 @@ public class Pool implements GLSurfaceView.Renderer {
         GLES30.glUniform3f(GLES30.glGetUniformLocation(tileProg, "uEye"), ex, ey, ez);
         GLES30.glUniform1f(GLES30.glGetUniformLocation(tileProg, "uTime"), t);
         GLES30.glUniform1f(GLES30.glGetUniformLocation(tileProg, "uAlpha"), 1);
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(tileProg, "uHasCam"), camValid ? 1 : 0);
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(tileProg, "uHasCam"), camValid && aqua < 0.5f ? 1 : 0);
         GLES30.glUniform1i(GLES30.glGetUniformLocation(tileProg, "uAtlas"), 0);
         GLES30.glUniform1i(GLES30.glGetUniformLocation(tileProg, "uCam"), 1);
         GLES30.glActiveTexture(GLES30.GL_TEXTURE1);
@@ -1070,13 +1127,16 @@ public class Pool implements GLSurfaceView.Renderer {
         GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(p, "uVP"), 1, false, vp, 0);
         GLES30.glUniform2f(GLES30.glGetUniformLocation(p, "uHalf"), W / 2, H / 2);
         GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uTime"), t);
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uFrost"), 1);
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uRim"), 0);
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uAqua"), aqua);
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uFloorY"), FLOOR_Y);
+        GLES30.glUniform3f(GLES30.glGetUniformLocation(p, "uEyeW"), ex, ey, ez);
+        GLES30.glUniform3f(GLES30.glGetUniformLocation(p, "uEyeAvg"), eyeAvg[0], eyeAvg[1], eyeAvg[2]);
+        GLES30.glUniform2f(GLES30.glGetUniformLocation(p, "uSeaRot"), seaC, seaS);
         GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uTint"), waterTint);
         GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uAmp"), camAmp);
         GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uGlow"), bevelGlow);
         boolean ok = camValid && haveReal && (lastFlags & 12) == 12;
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uHasCam"), ok ? 1 : 0);
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uHasCam"), ok && aqua < 1 ? 1 : 0);
         if (ok) {
             float[] q = {realWin[3], realWin[4], realWin[5], realWin[6]};
             float[] R = qrot(q, 0, 1, 0, 0), U = qrot(q, 0, 0, 1, 0), N = qrot(q, 0, 0, 0, 1);
@@ -1088,7 +1148,6 @@ public class Pool implements GLSurfaceView.Renderer {
             GLES30.glUniform3f(GLES30.glGetUniformLocation(p, "uEye"),
                     ox + R[0] * ex + U[0] * ey + N[0] * ez, oy + R[1] * ex + U[1] * ey + N[1] * ez,
                     oz + R[2] * ex + U[2] * ey + N[2] * ez);
-            GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uTexOn"), 1);
             float[] ch = frostHeadValid ? frostHead : new float[]{pose[7], pose[8], pose[9], pose[10], pose[11], pose[12], pose[13]};
             GLES30.glUniform3f(GLES30.glGetUniformLocation(p, "uCamHead"), ch[4], ch[5], ch[6]);
             GLES30.glUniformMatrix3fv(GLES30.glGetUniformLocation(p, "uHeadInv"), 1, false, qmat(ch, 0), 0);
@@ -1102,11 +1161,6 @@ public class Pool implements GLSurfaceView.Renderer {
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, clearTex);
             GLES30.glUniform1i(GLES30.glGetUniformLocation(p, "uBlur"), 0);
         }
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uBlurMin"), 0.3f);
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uBlurMax"), 4.5f);
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uBlurScale"), 0.12f);
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uBlurShow"), 0);
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uWater"), 1);
         GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uRefr"), 0.075f);
         GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uWaterBlur"), 0.5f);
         GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uBevel"), 0.02f);
