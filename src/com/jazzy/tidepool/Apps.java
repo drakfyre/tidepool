@@ -167,7 +167,7 @@ public class Apps {
             App app = a.list.get(i);
             Bitmap art = null;
             if (style != ICONS) {
-                String[] order = style == WIDE ? new String[]{"wide", "square"} : new String[]{"square"};
+                String[] order = style == WIDE && ArtCache.WIDE_SOURCE ? new String[]{"wide", "square"} : new String[]{"square"};
                 for (String kind : order) {
                     java.io.File f = ArtCache.current(artRoot, app.pkg, kind);
                     if (f == null) continue;

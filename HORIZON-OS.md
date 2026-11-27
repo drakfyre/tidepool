@@ -189,10 +189,14 @@ while resumed and needs two matching readings to switch between the room and the
 - "Library (classic)" is added by hand.
 - A Meta service fires `PACKAGE_CHANGED` about once a minute: ignore it, or you'll reload constantly.
 
-**Art:**
-- Wide landscape art: the public GitHub repo `Anagan79Dev/LauncherIcons` (`meta_landscape/<pkg>.jpg`),
-  which is what Quest Games Optimizer uses.
-- Square store covers: OculusDB (`/api/v1/packagename/<pkg>` → `imageLink`).
+**Art** (all of it is Meta Store artwork owned by each app's publisher; we checked):
+- Square store covers: [OculusDB](https://oculusdb.rui2015.me) (`/api/v1/packagename/<pkg>` → `imageLink`, which is
+  `/cdn/images/<Store app ID>`). OculusDB mirrors Meta's Store GraphQL API and says its API is open to anyone.
+  This is what Tidepool uses.
+- Wide landscape art: the public GitHub repo `Anagan79Dev/LauncherIcons` (`meta_landscape/<pkg>.jpg`, 374x210),
+  which Quest Games Optimizer uses. Compared numerically with the landscape image on the app's meta.com Store page
+  (RMSE 0.018 vs 0.30 for an unrelated image), so it's the Store landscape cover, scaled down. No license or README;
+  Tidepool has it switched off until QGO's developer says it's OK.
 - Meta's own art (the OCMS entitlement DB) is private, and `content://com.oculus.ocms.publiclibrary/apps`
   only exposes platform/head-tracking/overlay columns.
 

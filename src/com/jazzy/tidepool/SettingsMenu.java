@@ -146,7 +146,9 @@ class SettingsMenu {
 
         // tiles
         section("Tiles");
-        choice("Art", new String[]{"Wide", "Square", "Icons"}, act.style(), i -> act.setStyle(i));
+        if (ArtCache.WIDE_SOURCE) choice("Art", new String[]{"Wide", "Square", "Icons"}, act.style(), i -> act.setStyle(i));
+        else choice("Art", new String[]{"Store art", "Icons"}, act.style() == Apps.ICONS ? 1 : 0,
+                i -> act.setStyle(i == 0 ? Apps.SQUARE : Apps.ICONS));
         choice("Sort", Apps.SORT_NAMES, ui().getInt("sort", Apps.SORT_AZ), i -> { ui().edit().putInt("sort", i).apply(); act.resort(); });
 
         // effects
@@ -209,6 +211,13 @@ class SettingsMenu {
         ur.addView(check);
         card.addView(ur);
         card.addView(text(Updater.describe(act), 12, 0xb0f4e8ff));
+
+        // credits
+        section("Thanks");
+        card.addView(text("Store art and Store IDs: OculusDB (oculusdb.rui2015.me, by Kaiya), a free, open API.", 11, 0xb0f4e8ff));
+        card.addView(text("Quest Games Optimizer and XR Native Android Settings by Anagan79: they showed us the way to "
+                + "the wireless debugging port and the hidden Android Settings.", 11, 0xb0f4e8ff));
+        card.addView(text("Sounds: CC0 recordings from OpenGameArt (see licenses/SOUNDS.md).", 11, 0xb0f4e8ff));
 
         TextView ver = text("Tidepool " + act.versionName(), 11, 0x80f4e8ff);
         ver.setPadding(0, dp(10), 0, 0);

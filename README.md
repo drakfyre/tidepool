@@ -36,11 +36,14 @@ app-op, Android asks you to tap to confirm instead.
 - Tiles coming up out of the water are wet: a film drains down the face, leaving beads that wobble, then run off
   as little lenses (flipped art) leaving rivulets like water on a camera lens (MGS2 style: soft streaks that smear the art
   down the run, bright edges, thin + fade), all gone in ~3 s (WET_FN in Pool; `--ez wet false` to turn off).
-- Top-right button: tile style Wide art -> Square art -> Icons. Wide art (two-column tiles) comes from
-  github.com/Anagan79Dev/LauncherIcons meta_landscape (what Quest Games Optimizer uses, 374x210);
-  square art from the OculusDB store mirror (720x720). Both are cached FOREVER in /sdcard/Tidepool/art/<pkg>/
-  (every version kept as kind-date-sha8.ext, newest wins; rechecked daily, misses weekly). Needs
-  `appops set com.jazzy.tidepool MANAGE_EXTERNAL_STORAGE allow`, else it caches in the app's files/art.
+- Tile art (gear menu > Tiles > Art): **Store art** or **Icons**. Store art is each app's square Store cover from
+  [OculusDB](https://oculusdb.rui2015.me) (720x720), an open API that mirrors Meta's Store. It's cached FOREVER in
+  /sdcard/Tidepool/art/<pkg>/ (every version kept as kind-date-sha8.ext, newest wins; rechecked daily, misses weekly),
+  together with OculusDB's record for the app (`oculusdb-<date>-<sha8>.json`: Store ID, names, publisher, image link;
+  a new version only when those change; `oculusdb-raw.json` = the latest full response). Needs All files access
+  (gear menu > Permissions), else it caches in the app's files/art.
+  Wide two-column art (Quest Games Optimizer's LauncherIcons) is switched off (`ArtCache.WIDE_SOURCE`) until we
+  have its developer's blessing; the wide-tile code and any wide art already cached stay.
 - **The sea** (0.3): when the headset is NOT in passthrough, the room behind the water becomes open sea: sun
   shafts, a sandy floor with caustics, rising bubble streams, and fish (clownfish, yellow + blue tangs,
   sparkly pink "Jazzy fish", glassfish schools, a big grouper far back) swimming in real 3D behind the glass.
@@ -68,6 +71,18 @@ app-op, Android asks you to tap to confirm instead.
   counted by Tidepool itself in prefs "usage"), effects (wet tiles, fish, galaxy on/off), window size (save current as the
   default / reset to the standard 671x500 dp). The panel no longer auto-remembers every resize. Top-left stays the
   background button.
+
+## Credits + privacy
+- **[OculusDB](https://oculusdb.rui2015.me)** (by Kaiya, [codeberg.org/Kaiya/OculusDB](https://codeberg.org/Kaiya/OculusDB)):
+  Store covers and Store ID records, from its free API ("an api anyone is allowed to use").
+- **Quest Games Optimizer** and **XR Native Android Settings** by Anagan79: great software that showed us how to find
+  the wireless debugging port (mDNS) and how to reach the hidden Android Settings on Horizon OS.
+- Sounds: CC0 recordings from OpenGameArt ([licenses/SOUNDS.md](licenses/SOUNDS.md)). OpenXR loader: Khronos, Apache 2.0.
+- The tile art itself belongs to each app's publisher (Meta Store artwork); Tidepool shows it only to label apps you
+  have installed.
+- Privacy: with Store art on, the headset asks OculusDB for each installed app's record and cover (OculusDB logs
+  visitors' IP, browser and pages; see its [privacy policy](https://oculusdb.rui2015.me/privacy)). Update checks
+  contact GitHub. Nothing else leaves the headset; launch counts and settings stay on it.
 
 ## Known issues
 - **Head offset after a reboot** (Jazzy, 2026-11-27). After restarting Fathom, Tidepool saw the head about 0.9 m to

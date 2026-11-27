@@ -20,14 +20,24 @@ import java.util.Locale;
  * Cover art cache that never forgets: /sdcard/Tidepool/art/<package>/<kind>-<date>-<sha8>.<ext>
  * (falls back to the app's files/art if all-files access isn't granted). A new file is added only
  * when the downloaded image differs from the newest one, so every version ever seen stays.
- *   kind "wide":   Anagan79Dev/LauncherIcons meta_landscape (what Quest Games Optimizer uses), 374x210
- *   kind "square": OculusDB store cover, 720x720
+ *   kind "square": OculusDB store cover, 720x720 (OculusDB's API is open to anyone: oculusdb.rui2015.me,
+ *                  source codeberg.org/Kaiya/OculusDB; it mirrors Meta's Store). Its record for the package
+ *                  (Store ID mapping etc.) is archived beside the art too: oculusdb-<date>-<sha8>.json holds
+ *                  the stable mapping fields (a new version only when they change), oculusdb-raw.json the
+ *                  latest full response.
+ *   kind "wide":   Anagan79Dev/LauncherIcons meta_landscape (what Quest Games Optimizer uses), 374x210.
+ *                  OFF (WIDE_SOURCE) until QGO's developer gives their blessing; old wide files stay archived.
  * <kind>.checked = last check (ms), <kind>.missing = source has no art (rechecked weekly).
  */
 public class ArtCache {
     static final String TAG = LauncherActivity.TAG;
     static final long RECHECK = 24 * 3600_000L, RECHECK_MISSING = 7 * 24 * 3600_000L;
-    static final String[] KINDS = {"wide", "square"};
+    /** Quest Games Optimizer's LauncherIcons wide art: off until its developer says it's OK (Jazzy, 2026-11-27). */
+    static final boolean WIDE_SOURCE = false;
+    static final String[] KINDS = WIDE_SOURCE ? new String[]{"wide", "square"} : new String[]{"square"};
+    /** OculusDB fields kept in the versioned mapping archive (stable; prices/ratings left out so it doesn't churn). */
+    static final String[] MAP_FIELDS = {"id", "packageName", "displayName", "display_name", "canonicalName",
+            "publisher_name", "imageLink", "platform", "hmd", "website_url", "genre_names", "release_date"};
     // stand-in images some sources serve when they have no real art (sha-256 prefix): never shown
     static final String[] PLACEHOLDERS = {"99827f4a"};   // LauncherIcons "Cover Landscape Image 16:9"
 
@@ -42,14 +52,31 @@ public class ArtCache {
             if (Environment.isExternalStorageManager() && (f.isDirectory() || f.mkdirs())) {
                 File readme = new File(f, "README.txt");
                 if (!readme.exists()) write(readme, ("Tidepool's cover art cache. One folder per app; every version of an image\n"
-                        + "is kept (kind-date-sha.ext), newest = current. wide = LauncherIcons meta_landscape,\n"
-                        + "square = OculusDB cover. Delete a folder to make Tidepool fetch that app again.\n").getBytes());
+                        + "is kept (kind-date-sha.ext), newest = current. square = OculusDB store cover\n"
+                        + "(oculusdb.rui2015.me), oculusdb-*.json = its Store ID record; wide = Quest Games\n"
+                        + "Optimizer's LauncherIcons (not fetched for now). Delete a folder to fetch that app again.\n").getBytes());
                 return f;
             }
         } catch (Throwable ignored) { }
         File g = new File(c.getFilesDir(), "art");
         g.mkdirs();
         return g;
+    }
+
+    /** Keep OculusDB's record: the latest raw response, plus a versioned file of the stable mapping fields. */
+    static void archiveRecord(File dir, byte[] raw, org.json.JSONObject o) {
+        try {
+            write(new File(dir, "oculusdb-raw.json"), raw);
+            org.json.JSONObject m = new org.json.JSONObject();
+            for (String k : MAP_FIELDS) if (o.has(k)) m.put(k, o.get(k));
+            byte[] b = m.toString(1).getBytes("UTF-8");
+            String sha = sha(b).substring(0, 8);
+            File[] old = dir.listFiles((d, n) -> n.startsWith("oculusdb-2") && n.endsWith(".json"));
+            if (old != null) for (File f : old) if (f.getName().contains("-" + sha + ".")) return;   // unchanged
+            String name = "oculusdb-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date()) + "-" + sha + ".json";
+            write(new File(dir, name), b);
+            Log.i(TAG, "ART new OculusDB record " + dir.getName() + " -> " + name);
+        } catch (Throwable t) { Log.w(TAG, "ART record " + dir.getName() + ": " + t); }
     }
 
     /** Newest cached file of this kind, or null. */
@@ -75,7 +102,9 @@ public class ArtCache {
             } else {
                 byte[] js = get("https://oculusdb.rui2015.me/api/v1/packagename/" + pkg);
                 if (js != null) {
-                    String link = new org.json.JSONObject(new String(js, "UTF-8")).optString("imageLink", "");
+                    org.json.JSONObject o = new org.json.JSONObject(new String(js, "UTF-8"));
+                    if (o.length() > 0) archiveRecord(dir, js, o);
+                    String link = o.optString("imageLink", "");
                     if (link.startsWith("/")) img = get("https://oculusdb.rui2015.me" + link);
                 }
             }

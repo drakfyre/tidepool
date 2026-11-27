@@ -289,7 +289,10 @@ public class LauncherActivity extends Activity {
     TextView styleBtn;
     static final String[] STYLE_NAMES = {"\u25AD  Wide art", "\u25A2  Square art", "\u25C7  Icons"};
 
-    int style() { return getSharedPreferences("ui", MODE_PRIVATE).getInt("style", Apps.WIDE); }
+    int style() {
+        int s = getSharedPreferences("ui", MODE_PRIVATE).getInt("style", Apps.SQUARE);
+        return s == Apps.WIDE && !ArtCache.WIDE_SOURCE ? Apps.SQUARE : s;   // no wide art source for now
+    }
 
     void setStyle(int st) {
         getSharedPreferences("ui", MODE_PRIVATE).edit().putInt("style", st).commit();
