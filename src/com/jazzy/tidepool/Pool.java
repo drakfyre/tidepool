@@ -1162,7 +1162,7 @@ public class Pool implements GLSurfaceView.Renderer {
         if (recordVis) gpu.begin(1);
         if ((sk & 2) == 0 && fishOn) aquarium.draw(vp, ex, ey, ez, t, aqua, seaC, seaS, W, H, 0.02f);
         if (recordVis) gpu.begin(2);
-        if ((sk & 4) == 0) drawGalaxy(ex, ey, ez, H);
+        if ((sk & 4) == 0 && galaxyOn) drawGalaxy(ex, ey, ez, H);
         if (recordVis) gpu.begin(3);
         drawTiles(ex, ey, ez, W, H, recordVis, (sk & 8) == 0);
         if (recordVis) gpu.begin(4);
@@ -1469,7 +1469,7 @@ public class Pool implements GLSurfaceView.Renderer {
 
     static float asin(float v) { return (float) Math.asin(Math.max(-1, Math.min(1, v)));
     }
-    volatile boolean wetFx = true, fishOn = true;   // gear menu
+    volatile boolean wetFx = true, fishOn = true, galaxyOn = true;   // gear menu
     int wetRun = 0, wetSkipSub = 0;   // debug: tile draws running the bead shader / wet but skipped (fully under water)   // beads running off surfacing tiles (--ez wet false)
     volatile float tapStrength = 2.0f, tapScale = 1.7f;   // ripple from touching the water (tune: --ef tap_amp F --ef tap_scale F)
     volatile float chrome = 1f;   // trophy chrome on the tiles (tune: --ef chrome F, 0 = off)

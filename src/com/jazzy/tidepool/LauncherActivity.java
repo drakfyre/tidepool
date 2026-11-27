@@ -425,9 +425,9 @@ public class LauncherActivity extends Activity {
     void applySettings() {
         android.content.SharedPreferences ui = getSharedPreferences("ui", MODE_PRIVATE);
         if (sounds != null) sounds.volume = ui.getBoolean("mute", false) ? 0 : ui.getFloat("vol", 0.5f);
-        final boolean wet = ui.getBoolean("wet", true), fish = ui.getBoolean("fish", true);
+        final boolean wet = ui.getBoolean("wet", true), fish = ui.getBoolean("fish", true), galaxy = ui.getBoolean("galaxy", true);
         final int sp = Math.max(0, Math.min(3, ui.getInt("spatial", 2)));
-        pool.wetFx = wet; pool.fishOn = fish;   // volatile fields: safe from the UI thread, even before the GL thread exists
+        pool.wetFx = wet; pool.fishOn = fish; pool.galaxyOn = galaxy;   // volatile fields: safe from the UI thread, even before the GL thread exists
         pool.spatialOn = sp > 0; pool.spatialK = SettingsMenu.SPATIAL_K[sp];
     }
 

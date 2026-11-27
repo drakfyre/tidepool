@@ -13,7 +13,7 @@ import android.widget.TextView;
 
 /**
  * The gear menu (top-right): a frosted card floating over the pool. Settings live in prefs "ui":
- * vol (0..1), mute, style, sort, wet, fish, spatial (0 off, 1 gentle, 2 normal, 3 strong), def_w/def_h.
+ * vol (0..1), mute, style, sort, wet, fish, galaxy, spatial (0 off, 1 gentle, 2 normal, 3 strong), def_w/def_h.
  * Tapping outside the card closes it.
  */
 class SettingsMenu {
@@ -34,7 +34,38 @@ class SettingsMenu {
         scrim.setClickable(true);
         scrim.setOnClickListener(v -> hide());
         root.addView(scrim, new FrameLayout.LayoutParams(-1, -1));
+        // the panel was resized while the menu is open: rebuild it to fit
+        scrim.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (shown() && (r - l != or - ol || b - t != ob - ot)) v.post(this::show);
+        });
     }
+
+    /** Lays children out left to right, wrapping onto new lines when the width runs out. */
+    static class Flow extends android.view.ViewGroup {
+        final int gap;
+        Flow(android.content.Context c, int gap) { super(c); this.gap = gap; }
+        @Override protected void onMeasure(int ws, int hs) {
+            int maxW = MeasureSpec.getSize(ws), x = 0, y = 0, lineH = 0;
+            for (int i = 0; i < getChildCount(); i++) {
+                View ch = getChildAt(i);
+                ch.measure(MeasureSpec.makeMeasureSpec(maxW, MeasureSpec.AT_MOST), MeasureSpec.UNSPECIFIED);
+                if (x > 0 && x + ch.getMeasuredWidth() > maxW) { x = 0; y += lineH + gap; lineH = 0; }
+                x += ch.getMeasuredWidth() + gap; lineH = Math.max(lineH, ch.getMeasuredHeight());
+            }
+            setMeasuredDimension(maxW, y + lineH + getPaddingTop() + getPaddingBottom());
+        }
+        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            int maxW = r - l, x = 0, y = getPaddingTop(), lineH = 0;
+            for (int i = 0; i < getChildCount(); i++) {
+                View ch = getChildAt(i);
+                if (x > 0 && x + ch.getMeasuredWidth() > maxW) { x = 0; y += lineH + gap; lineH = 0; }
+                ch.layout(x, y, x + ch.getMeasuredWidth(), y + ch.getMeasuredHeight());
+                x += ch.getMeasuredWidth() + gap; lineH = Math.max(lineH, ch.getMeasuredHeight());
+            }
+        }
+    }
+
+    Flow flow() { Flow f = new Flow(act, dp(6)); f.setPadding(0, dp(3), 0, dp(3)); return f; }
 
     SharedPreferences ui() { return act.getSharedPreferences("ui", android.content.Context.MODE_PRIVATE); }
 
@@ -55,8 +86,10 @@ class SettingsMenu {
         bg.setColor(0xe0221a3c); bg.setCornerRadius(dp(18)); bg.setStroke(dp(1), 0x99ffb3d9);
         sv.setBackground(bg);
         sv.addView(card);
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(340), -2, Gravity.TOP | Gravity.END);
-        lp.setMargins(0, dp(52), dp(16), dp(12));
+        int avail = scrim.getWidth() > 0 ? scrim.getWidth() : act.getWindow().getDecorView().getWidth();
+        int w = Math.max(dp(160), Math.min(dp(340), avail - dp(20)));   // fits a narrow panel
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(w, -2, Gravity.TOP | Gravity.END);
+        lp.setMargins(0, dp(52), Math.min(dp(16), Math.max(0, (avail - w) / 2)), dp(12));
         scrim.addView(sv, lp);
 
         // title row
@@ -98,15 +131,16 @@ class SettingsMenu {
         section("Tiles");
         choice("Art", new String[]{"Wide", "Square", "Icons"}, act.style(), i -> act.setStyle(i));
         choice("Sort", Apps.SORT_NAMES, ui().getInt("sort", Apps.SORT_AZ), i -> { ui().edit().putInt("sort", i).apply(); act.resort(); });
-        choice("Wet tiles", new String[]{"On", "Off"}, ui().getBoolean("wet", true) ? 0 : 1, i -> { ui().edit().putBoolean("wet", i == 0).apply(); act.applySettings(); });
 
-        // the sea
-        section("The sea");
-        choice("Fish", new String[]{"On", "Off"}, ui().getBoolean("fish", true) ? 0 : 1, i -> { ui().edit().putBoolean("fish", i == 0).apply(); act.applySettings(); });
+        // effects
+        section("Effects");
+        onOff("Wet tiles", "wet");
+        onOff("Fish", "fish");
+        onOff("Galaxy", "galaxy");
 
         // window
         section("Window size");
-        LinearLayout wr = row();
+        Flow wr = flow();
         TextView save = chip("Save current size", false);
         save.setOnClickListener(v -> { act.saveDefaultSize(); show(); });
         TextView reset = chip("Reset to default", false);
@@ -124,21 +158,21 @@ class SettingsMenu {
 
     interface Pick { void pick(int i); }
 
+    void onOff(String label, String key) {
+        choice(label, new String[]{"On", "Off"}, ui().getBoolean(key, true) ? 0 : 1, i -> { ui().edit().putBoolean(key, i == 0).apply(); act.applySettings(); });
+    }
+
     /** A label + a row of segmented chips (wraps onto two lines when narrow). */
     void choice(String label, String[] names, int sel, Pick pick) {
         card.addView(text(label, 12, 0xc0f4e8ff));
-        LinearLayout r = row();
-        LinearLayout r2 = null;
-        int chars = 0; for (String n : names) chars += n.length();
-        final boolean wrap = names.length > 3 && chars > 24;   // long names (sort): two lines; short ones stay on one
+        Flow f = flow();
         for (int i = 0; i < names.length; i++) {
             final int k = i;
             TextView c = chip(names[i], i == sel);
             c.setOnClickListener(v -> { pick.pick(k); show(); });
-            if (wrap && i >= 2) { if (r2 == null) r2 = row(); r2.addView(c); } else r.addView(c);
+            f.addView(c);
         }
-        card.addView(r);
-        if (r2 != null) card.addView(r2);
+        card.addView(f);
     }
 
     void section(String name) {
@@ -170,9 +204,6 @@ class SettingsMenu {
         g.setColor(on ? 0xcc8a4fb8 : 0x33ffffff);
         g.setStroke(dp(1), on ? ACCENT : 0x55ffffff);
         t.setBackground(g);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-        lp.setMargins(0, 0, dp(6), 0);
-        t.setLayoutParams(lp);
         t.setClickable(true);
         return t;
     }

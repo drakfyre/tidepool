@@ -36,7 +36,7 @@ VR category, plus "Library (classic)") is a crystal tile on a rolodex drum float
 
 - **Gear menu** (top-right, 0.9): volume + mute, sound position strength (Off/Gentle/Normal/Strong), art style
   (Wide/Square/Icons), sort (A to Z / Recently used / Most used / Recently installed; pins always first; launches
-  counted by Tidepool itself in prefs "usage"), wet tiles on/off, fish on/off, window size (save current as the
+  counted by Tidepool itself in prefs "usage"), effects (wet tiles, fish, galaxy on/off), window size (save current as the
   default / reset to the standard 671x500 dp). The panel no longer auto-remembers every resize. Top-left stays the
   background button.
 
