@@ -473,8 +473,9 @@ public class Pool implements GLSurfaceView.Renderer {
         "                       + vec2(sin(vW.y*190. + uTime*2.7), cos(vW.x*170. + uTime*2.3)) * 0.006 * sub;\n" +
         "  bool front = vFront > 0.99;\n" +
         "  vec2 wOff = vec2(0.); float wHl = 0., wWet = 0., wRim = 0.;\n" +
-        "  if (uWet < 2.5 && uRefl < 0.5 && sub < 0.999) {\n" +          // just came out of the water: still wet
-        "    wetFx(vUV, uWet, wOff, wHl, wWet, wRim); float dry = 1. - sub;\n" +
+        "  float above = 1. - smoothstep(-0.0005, 0.0015, depth);\n" +   // beads end AT the (wavy) waterline, ~2 mm soft
+        "  if (uWet < 2.5 && uRefl < 0.5 && above > 0.) {\n" +          // just came out of the water: still wet
+        "    wetFx(vUV, uWet, wOff, wHl, wWet, wRim); float dry = above;\n" +
         "    if (!front) { wOff = vec2(0.); wHl *= 0.5; wRim = 0.; }\n" +  // the bevel just gets the film's sheen
         "    wOff *= dry; wHl *= dry; wWet *= dry; wRim *= dry; uv += wOff; }\n" +
         "  vec3 face = texture(uAtlas, uCell.xy + clamp(uv, 0.002, 0.998)*uCell.zw).rgb;\n" +
@@ -899,7 +900,8 @@ public class Pool implements GLSurfaceView.Renderer {
         fpsN++;
         if (ns - fpsT0 > 5_000_000_000L) {   // frame rate, to logcat (tag Tidepool) every 5 s
             fps = fpsN * 1e9f / (ns - fpsT0); fpsN = 0; fpsT0 = ns;
-            Log.i(TAG, String.format("FPS %.1f sea %.2f fish %d wakes %d buf %dx%d cpu %.2f ms | %s", fps, aqua, aquarium.fish.size(), aquarium.wakeNext, bw, bh, cpuMs / Math.max(1, cpuN), gpu.report()));
+            Log.i(TAG, String.format("FPS %.1f sea %.2f fish %d wakes %d buf %dx%d cpu %.2f ms wet %d skipped-under %d | %s", fps, aqua, aquarium.fish.size(), aquarium.wakeNext, bw, bh, cpuMs / Math.max(1, cpuN), wetRun, wetSkipSub, gpu.report()));
+            wetRun = wetSkipSub = 0;
             cpuMs = 0; cpuN = 0;
         }
         t = (SystemClock.uptimeMillis() - start) / 1000f;
@@ -1275,7 +1277,12 @@ public class Pool implements GLSurfaceView.Renderer {
             int c = app.color;
             GLES30.glUniform3f(uColor, ((c >> 16) & 255) / 255f, ((c >> 8) & 255) / 255f, (c & 255) / 255f);
             GLES30.glUniform1f(uHover, hoverAmt[i]);
-            GLES30.glUniform1f(uWet, wetFx ? t - wetT0[i] : 99);
+            // fully under the water (even at a wave crest): no bead logic at all
+            float zTop = model[14] + Math.abs(model[2]) * (app.wide ? Apps.WIDE_ASPECT / 2 : 0.5f)
+                    + Math.abs(model[6]) * 0.5f + Math.max(0, -model[10] * 0.11f);
+            boolean wetOn = wetFx && zTop > -0.012f && t - wetT0[i] < 2.5f;
+            GLES30.glUniform1f(uWet, wetOn ? t - wetT0[i] : 99);
+            if (recordVis) { if (wetOn) wetRun++; else if (zTop <= -0.012f && t - wetT0[i] < 2.5f) wetSkipSub++; }
             GLES30.glUniform1f(uAspect, app.wide ? Apps.WIDE_ASPECT : 1);
             (app.wide ? tileWide : tile).draw();
         }
@@ -1406,7 +1413,8 @@ public class Pool implements GLSurfaceView.Renderer {
     }
 
     volatile float waterTint = 1f;
-    volatile boolean wetFx = true;   // beads running off surfacing tiles (--ez wet false)
+    volatile boolean wetFx = true;
+    int wetRun = 0, wetSkipSub = 0;   // debug: tile draws running the bead shader / wet but skipped (fully under water)   // beads running off surfacing tiles (--ez wet false)
     volatile float tapStrength = 2.0f, tapScale = 1.7f;   // ripple from touching the water (tune: --ef tap_amp F --ef tap_scale F)
     volatile float chrome = 1f;   // trophy chrome on the tiles (tune: --ef chrome F, 0 = off)
     volatile float camAmp = 0.5f, bevelGlow = 1f;   // tune: --ef amp F --ef glow F   // Caribbean tint strength (tune: --ef tint F)
