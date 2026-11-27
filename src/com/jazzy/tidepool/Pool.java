@@ -400,34 +400,43 @@ public class Pool implements GLSurfaceView.Renderer {
      *  the art behind it flipped. Out: uv offset, glint, wetness, bead edge. */
     static final String WET_FN =
         "float hs1(float n){ return fract(sin(n*127.1)*43758.5453); }\n" +
-        "void wetFx(vec2 uv, float T, out vec2 off, out float hl, out float wet, out float rim){\n" +
-        "  off = vec2(0.); hl = 0.; wet = 0.; rim = 0.;\n" +
+        "void wetFx(vec2 uv, float T, out vec2 off, out float hl, out float wet, out float rim, out float blur){\n" +
+        "  off = vec2(0.); hl = 0.; wet = 0.; rim = 0.; blur = 0.;\n" +
         "  vec2 p = vec2(uv.x*uAspect, uv.y);\n" +
         "  float edge = T*2.4 - 0.12 + 0.035*sin(p.x*23. + 1.7) + 0.02*sin(p.x*51. + 0.4);\n" +     // film's top edge sinks
         "  float film = smoothstep(edge - 0.025, edge + 0.025, p.y) * smoothstep(0.75, 0.45, T);\n" +
         "  wet = film*0.75; off += film*0.004*vec2(sin(p.y*40. - T*20.), cos(p.x*37. + T*15.));\n" +
         "  hl += film*smoothstep(0.03, 0., abs(p.y - edge))*0.35;\n" +                                  // bright meniscus line
         "  const float CW = 0.11; float c = floor(p.x/CW);\n" +
-        "  float alive = smoothstep(2.4, 1.7, T);\n" +
+        "  float alive = smoothstep(3.4, 2.4, T);\n" +
         "  for (int k = 0; k < 4; k++) {\n" +
         "    float s = c*7.31 + float(k)*1.93 + 3.;\n" +
         "    float h1 = hs1(s), h2 = hs1(s + 0.37), h3 = hs1(s + 0.71), h4 = hs1(s + 0.93);\n" +
         "    float r = 0.014 + h2*0.02;\n" +
-        "    float x = (c + 0.5 + (h1 - 0.5)*0.3)*CW;\n" +
+        "    float x = (c + 0.5 + (h1 - 0.5)*0.24)*CW;\n" +
+        "    float mA = 0.002 + 0.005*h2, mf = 4. + 4.*h4, mp = s*3.;\n" +          // runs meander a little
+        "    float xp = x + mA*sin(p.y*mf + mp);\n" +                               // the run's centre at this row
         "    float y0 = 0.05 + h3*0.85, td = 0.3 + h4*0.55, a = 2.5 + h1*5.5;\n" +
         "    if (p.y < y0 - 0.06) continue;\n" +                                    // above where it started: nothing
         "    float tt = max(T - td, 0.);\n" +
         "    float y = y0 + 0.5*a*tt*tt + 0.003*sin(T*31. + s)*(1. - step(td, T));\n" +   // wobbles, then slides
         "    float st = 1. + min(a*tt*0.35, 1.2);\n" +                             // the faster, the longer
-        "    vec2 d = vec2(p.x - x, p.y - y); d.y /= d.y < 0. ? st*1.5 : 1.;\n" +  // round head, tail stretched up
+        "    vec2 d = vec2(p.x - (x + mA*sin(y*mf + mp)), p.y - y); d.y /= d.y < 0. ? st*1.5 : 1.;\n" +  // round head, tail stretched up
         "    float q = length(d)/r;\n" +
         "    if (q < 1.) { float z = sqrt(1. - q*q);\n" +
         "      off -= d*1.7*alive;\n" +                                             // lens: flipped image of the art
         "      hl += (smoothstep(0.5, 0.0, length(d/r - vec2(-0.35, -0.4)))*0.9 + smoothstep(0.7, 1.0, q)*0.2)*alive;\n" +
         "      rim = max(rim, smoothstep(0.55, 1.0, q)*(1. - smoothstep(0.92, 1.0, q)*0.5)*alive); wet = max(wet, alive); }\n" +
-        "    else if (p.y > y0 && p.y < y && abs(p.x - x) < r*0.35) {\n" +          // its trail, drying fast
-        "      float age = tt - sqrt(2.*(p.y - y0)/a); float w = 1. - abs(p.x - x)/(r*0.35);\n" +
-        "      float tr = exp(-age*7.)*w*alive; wet = max(wet, tr*0.6); hl += tr*w*0.1; off.x += (p.x - x)*0.4*tr; }\n" +
+        // its rivulet (like water running down a camera lens): a soft streak that smears what's behind it
+        // vertically, bends it sideways like a long lens, bright along both edges; thins and fades after it passes
+        "    else if (p.y > y0 && p.y < y) {\n" +
+        "      float age = tt - sqrt(2.*(p.y - y0)/a);\n" +
+        "      float wR = r*0.7*(0.5 + 0.5*exp(-age*0.9)), dx = p.x - xp;\n" +
+        "      if (abs(dx) < wR) { float u = abs(dx)/wR;\n" +
+        "        float rv = exp(-age*1.15)*smoothstep(0., 0.05, age + 0.05)*alive*(1. - u*u)*(0.35 + 0.65*h2);\n" +
+        "        off.x -= dx*0.9*rv;\n" +
+        "        blur = max(blur, rv); wet = max(wet, rv*0.7);\n" +
+        "        hl += smoothstep(0.6, 0.95, u)*rv*0.2 + smoothstep(0.35, 0., u)*rv*0.05; } }\n" +
         "  } }\n";
 
     static final String TILE_VS =
@@ -474,11 +483,17 @@ public class Pool implements GLSurfaceView.Renderer {
         "  bool front = vFront > 0.99;\n" +
         "  vec2 wOff = vec2(0.); float wHl = 0., wWet = 0., wRim = 0.;\n" +
         "  float above = 1. - smoothstep(-0.0005, 0.0015, depth);\n" +   // beads end AT the (wavy) waterline, ~2 mm soft
-        "  if (uWet < 2.5 && uRefl < 0.5 && above > 0.) {\n" +          // just came out of the water: still wet
-        "    wetFx(vUV, uWet, wOff, wHl, wWet, wRim); float dry = above;\n" +
-        "    if (!front) { wOff = vec2(0.); wHl *= 0.5; wRim = 0.; }\n" +  // the bevel just gets the film's sheen
-        "    wOff *= dry; wHl *= dry; wWet *= dry; wRim *= dry; uv += wOff; }\n" +
+        "  float wBlur = 0.;\n" +
+        "  if (uWet < 3.5 && uRefl < 0.5 && above > 0.) {\n" +          // just came out of the water: still wet
+        "    wetFx(vUV, uWet, wOff, wHl, wWet, wRim, wBlur); float dry = above;\n" +
+        "    if (!front) { wOff = vec2(0.); wHl *= 0.5; wRim = 0.; wBlur = 0.; }\n" +  // the bevel just gets the film's sheen
+        "    wOff *= dry; wHl *= dry; wWet *= dry; wRim *= dry; wBlur *= dry; uv += wOff; }\n" +
         "  vec3 face = texture(uAtlas, uCell.xy + clamp(uv, 0.002, 0.998)*uCell.zw).rgb;\n" +
+        "  if (wBlur > 0.01) {\n" +                                     // rivulet: smear the art down the run
+        "    vec3 sm = face*0.34;\n" +
+        "    for (int k = 1; k <= 2; k++) { vec2 dv = vec2(0., 0.022*float(k));\n" +
+        "      sm += 0.165*(texture(uAtlas, uCell.xy + clamp(uv + dv, 0.002, 0.998)*uCell.zw).rgb + texture(uAtlas, uCell.xy + clamp(uv - dv, 0.002, 0.998)*uCell.zw).rgb); }\n" +
+        "    face = mix(face, sm*0.92 + 0.06, wBlur); }\n" +
         "  vec3 L = normalize(vec3(-0.35, 0.65, 0.7));\n" +
         "  float diff = max(dot(n, L), 0.);\n" +
         "  float spec = pow(max(dot(n, normalize(L+V)), 0.), front ? 70. : 160.);\n" +
@@ -1291,9 +1306,9 @@ public class Pool implements GLSurfaceView.Renderer {
             // fully under the water (even at a wave crest): no bead logic at all
             float zTop = model[14] + Math.abs(model[2]) * (app.wide ? Apps.WIDE_ASPECT / 2 : 0.5f)
                     + Math.abs(model[6]) * 0.5f + Math.max(0, -model[10] * 0.11f);
-            boolean wetOn = wetFx && zTop > -0.012f && t - wetT0[i] < 2.5f;
+            boolean wetOn = wetFx && zTop > -0.012f && t - wetT0[i] < 3.5f;
             GLES30.glUniform1f(uWet, wetOn ? t - wetT0[i] : 99);
-            if (recordVis) { if (wetOn) wetRun++; else if (zTop <= -0.012f && t - wetT0[i] < 2.5f) wetSkipSub++; }
+            if (recordVis) { if (wetOn) wetRun++; else if (zTop <= -0.012f && t - wetT0[i] < 3.5f) wetSkipSub++; }
             GLES30.glUniform1f(uAspect, app.wide ? Apps.WIDE_ASPECT : 1);
             (app.wide ? tileWide : tile).draw();
         }
