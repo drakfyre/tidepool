@@ -459,33 +459,79 @@ public class LauncherActivity extends Activity {
 
     /** New sort order: tiles sink and rise again in the new order. */
     // ---------------------------------------------------------------- sort bar (bottom of the panel)
-    android.widget.HorizontalScrollView sortBar;
-    final TextView[] sortChips = new TextView[Apps.SORT_NAMES.length];
+    FlowRow sortBar;
+    final TextView[] sortChips = new TextView[Apps.SORT_NAMES.length];   // indexed by sort mode
+    /** Left-to-right order of the buttons (Jazzy: Most used on the far right). */
+    static final int[] SORT_BAR_ORDER = {Apps.SORT_AZ, Apps.SORT_RECENT, Apps.SORT_UPDATED, Apps.SORT_INSTALLED, Apps.SORT_MOST};
 
-    /** The sort buttons along the bottom (under the gear menu's scrim; scrolls sideways on a narrow panel). */
+    /** The sort buttons along the bottom (under the gear menu's scrim); they wrap onto extra centred lines on a narrow panel. */
     void buildSortBar(FrameLayout root) {
-        sortBar = new android.widget.HorizontalScrollView(this);
-        sortBar.setHorizontalScrollBarEnabled(false);
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(android.view.Gravity.CENTER);
-        for (int i = 0; i < sortChips.length; i++) {
-            final int k = i;
+        sortBar = new FlowRow(this, 12, 10);
+        for (int k : SORT_BAR_ORDER) {
             TextView c = new TextView(this);
-            c.setText(Apps.SORT_NAMES[i]);
+            c.setText(Apps.SORT_NAMES[k]);
             c.setTextSize(12);
+            c.setSingleLine(true);
             c.setPadding(24, 8, 24, 10);
             c.setOnClickListener(v -> setSort(k));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-            lp.setMargins(6, 0, 6, 0);
-            row.addView(c, lp);
-            sortChips[i] = c;
+            sortBar.addView(c);
+            sortChips[k] = c;
         }
-        sortBar.addView(row);
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT, android.view.Gravity.BOTTOM | android.view.Gravity.CENTER_HORIZONTAL);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT, android.view.Gravity.BOTTOM);
         lp.setMargins(30, 0, 30, 26);
         root.addView(sortBar, root.indexOfChild(menu.scrim), lp);   // below the menu
         updateSortBar();
+    }
+
+    /** Lays children out left to right, wrapping to a new line when the next one won't fit; each line is centred. */
+    static class FlowRow extends android.view.ViewGroup {
+        final int hGap, vGap;
+        FlowRow(android.content.Context c, int hGap, int vGap) { super(c); this.hGap = hGap; this.vGap = vGap; }
+
+        @Override protected void onMeasure(int wSpec, int hSpec) {
+            int maxW = MeasureSpec.getSize(wSpec);
+            int lineW = 0, lineH = 0, total = 0, widest = 0;
+            for (int i = 0; i < getChildCount(); i++) {
+                View c = getChildAt(i);
+                if (c.getVisibility() == GONE) continue;
+                c.measure(MeasureSpec.makeMeasureSpec(maxW, MeasureSpec.AT_MOST), MeasureSpec.UNSPECIFIED);
+                int w = c.getMeasuredWidth(), h = c.getMeasuredHeight();
+                if (lineW > 0 && lineW + hGap + w > maxW) {   // wrap
+                    total += lineH + vGap; widest = Math.max(widest, lineW); lineW = 0; lineH = 0;
+                }
+                lineW += (lineW > 0 ? hGap : 0) + w;
+                lineH = Math.max(lineH, h);
+            }
+            total += lineH; widest = Math.max(widest, lineW);
+            int outW = MeasureSpec.getMode(wSpec) == MeasureSpec.EXACTLY ? maxW : Math.min(maxW, widest);
+            setMeasuredDimension(outW, resolveSize(total, hSpec));
+        }
+
+        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            int maxW = r - l, y = 0, i = 0, n = getChildCount();
+            while (i < n) {   // gather one line, then place it centred
+                int j = i, lineW = 0, lineH = 0;
+                while (j < n) {
+                    View c = getChildAt(j);
+                    if (c.getVisibility() == GONE) { j++; continue; }
+                    int w = c.getMeasuredWidth();
+                    if (lineW > 0 && lineW + hGap + w > maxW) break;
+                    lineW += (lineW > 0 ? hGap : 0) + w;
+                    lineH = Math.max(lineH, c.getMeasuredHeight());
+                    j++;
+                }
+                int x = (maxW - lineW) / 2;
+                for (int k = i; k < j; k++) {
+                    View c = getChildAt(k);
+                    if (c.getVisibility() == GONE) continue;
+                    c.layout(x, y, x + c.getMeasuredWidth(), y + c.getMeasuredHeight());
+                    x += c.getMeasuredWidth() + hGap;
+                }
+                y += lineH + vGap;
+                i = j;
+            }
+        }
     }
 
     void setSort(int mode) {
