@@ -42,6 +42,10 @@ app-op, Android asks you to tap to confirm instead.
   together with OculusDB's record for the app (`oculusdb-<date>-<sha8>.json`: Store ID, names, publisher, image link;
   a new version only when those change; `oculusdb-raw.json` = the latest full response). Needs All files access
   (gear menu > Permissions), else it caches in the app's files/art.
+  Apps without Store art: **Fill** (default: the app's icon fills the tile like art) or **Small icon** (classic card).
+- **Background tint** (gear menu): colour (hue), strength (0 = none, 100% = the original Caribbean blue, up to
+  300%) and brightness (50-150%) of the room or sea behind the water, live while dragging. The sea keeps its own
+  blue at the defaults. Debug: `--ef tint_h DEG --ef tint_s F --ef tint_b F`.
   Wide two-column art (Quest Games Optimizer's LauncherIcons) is switched off (`ArtCache.WIDE_SOURCE`) until we
   have its developer's blessing; the wide-tile code and any wide art already cached stay.
 - **The sea** (0.3): when the headset is NOT in passthrough, the room behind the water becomes open sea: sun

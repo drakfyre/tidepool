@@ -156,7 +156,14 @@ class SettingsMenu {
         if (ArtCache.WIDE_SOURCE) choice("Art", new String[]{"Wide", "Square", "Icons"}, act.style(), i -> act.setStyle(i));
         else choice("Art", new String[]{"Store art", "Icons"}, act.style() == Apps.ICONS ? 1 : 0,
                 i -> act.setStyle(i == 0 ? Apps.SQUARE : Apps.ICONS));
+        boolean icons = act.style() == Apps.ICONS;
+        choice("Apps without Store art", new String[]{"Fill", "Small icon"}, ui().getBoolean("icon_fill", true) ? 0 : 1,
+                i -> { ui().edit().putBoolean("icon_fill", i == 0).commit(); act.reloadApps(); }, !icons);
         choice("Sort", Apps.SORT_NAMES, ui().getInt("sort", Apps.SORT_AZ), i -> { ui().edit().putInt("sort", i).apply(); act.resort(); });
+
+        // background tint: hue / strength / brightness, live
+        section("Background tint");
+        tintControls();
 
         // effects
         section("Effects");
@@ -263,6 +270,82 @@ class SettingsMenu {
             card.addView(cmd);
         }
         card.addView(text("Wireless debugging turns itself off after a restart or a Wi-Fi change; grants stay.", 11, 0x80f4e8ff));
+    }
+
+    View swatch;
+    TextView hueL, strL, briL;
+
+    /** Hue (rainbow track), strength and brightness sliders for the background tint, applied while dragging. */
+    void tintControls() {
+        final float h0 = ui().getFloat("tint_h", Pool.DEF_TINT_HUE), s0 = ui().getFloat("tint_s", 1f), b0 = ui().getFloat("tint_b", 1f);
+        LinearLayout top = row();
+        swatch = new View(act);
+        LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(dp(34), dp(34));
+        sl.setMargins(0, 0, dp(10), 0);
+        swatch.setLayoutParams(sl);
+        top.addView(swatch);
+        TextView hint = text("Tints the room or sea behind the water", 11, 0x90f4e8ff);
+        hint.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        top.addView(hint);
+        TextView reset = chip("Reset", false);
+        reset.setOnClickListener(v -> {
+            ui().edit().putFloat("tint_h", Pool.DEF_TINT_HUE).putFloat("tint_s", 1f).putFloat("tint_b", 1f).apply();
+            act.applySettings(); show();
+        });
+        top.addView(reset);
+        card.addView(top);
+
+        hueL = text("", 12, 0xc0f4e8ff); card.addView(hueL);
+        SeekBar hue = new SeekBar(act);
+        hue.setMax(360); hue.setProgress(Math.round(h0));
+        int[] rainbow = new int[7];
+        for (int i = 0; i < 7; i++) rainbow[i] = Color.HSVToColor(new float[]{i * 60f, 1f, 1f});
+        GradientDrawable track = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, rainbow);
+        track.setCornerRadius(dp(5)); track.setSize(-1, dp(10));
+        hue.setProgressDrawable(new android.graphics.drawable.InsetDrawable(track, 0, dp(12), 0, dp(12)));
+        hue.setSplitTrack(false);
+        card.addView(hue, new LinearLayout.LayoutParams(-1, dp(36)));
+
+        strL = text("", 12, 0xc0f4e8ff); card.addView(strL);
+        SeekBar str = new SeekBar(act);
+        str.setMax(300); str.setProgress(Math.round(s0 * 100));
+        card.addView(str, new LinearLayout.LayoutParams(-1, dp(36)));
+
+        briL = text("", 12, 0xc0f4e8ff); card.addView(briL);
+        SeekBar bri = new SeekBar(act);
+        bri.setMax(100); bri.setProgress(Math.round((b0 - 0.5f) * 100));   // 50 % .. 150 %
+        card.addView(bri, new LinearLayout.LayoutParams(-1, dp(36)));
+
+        SeekBar.OnSeekBarChangeListener l = new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int p, boolean user) {
+                if (user) {
+                    ui().edit().putFloat("tint_h", hue.getProgress()).putFloat("tint_s", str.getProgress() / 100f)
+                            .putFloat("tint_b", 0.5f + bri.getProgress() / 100f).apply();
+                    act.applySettings();
+                }
+                tintLabels(hue.getProgress(), str.getProgress() / 100f, 0.5f + bri.getProgress() / 100f);
+            }
+            public void onStartTrackingTouch(SeekBar s) { }
+            public void onStopTrackingTouch(SeekBar s) { }
+        };
+        hue.setOnSeekBarChangeListener(l); str.setOnSeekBarChangeListener(l); bri.setOnSeekBarChangeListener(l);
+        tintLabels(h0, s0, b0);
+    }
+
+    void tintLabels(float h, float s, float b) {
+        hueL.setText("Colour");
+        strL.setText(String.format("Strength  %d%%", Math.round(s * 100)) + (Math.abs(s - 1) < 0.005f && Math.abs(h - Pool.DEF_TINT_HUE) < 0.5f ? "  (original)" : s < 0.005f ? "  (no tint)" : ""));
+        briL.setText(String.format("Brightness  %d%%", Math.round(b * 100)));
+        // swatch: a mid-grey room seen through the tint (what the shader does), at this brightness
+        float[] c = Pool.tintRgb(h);
+        int[] o = new int[3];
+        for (int i = 0; i < 3; i++) {
+            float mul = 1 + (c[i] - 1) * 0.14f * s * 3, add = c[i] * 0.034f * s * 3;   // x3 so the swatch shows the hue clearly
+            o[i] = Math.max(0, Math.min(255, Math.round((0.55f * mul + add) * b * 255)));
+        }
+        GradientDrawable g = new GradientDrawable();
+        g.setCornerRadius(dp(8)); g.setColor(Color.rgb(o[0], o[1], o[2])); g.setStroke(dp(1), 0x88ffffff);
+        swatch.setBackground(g);
     }
 
     interface Pick { void pick(int i); }

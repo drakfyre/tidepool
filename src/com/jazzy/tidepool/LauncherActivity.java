@@ -432,6 +432,9 @@ public class LauncherActivity extends Activity {
         final int sp = Math.max(0, Math.min(3, ui.getInt("spatial", 2)));
         pool.wetFx = wet; pool.fishOn = fish; pool.galaxyOn = galaxy;   // volatile fields: safe from the UI thread, even before the GL thread exists
         pool.spatialOn = sp > 0; pool.spatialK = SettingsMenu.SPATIAL_K[sp];
+        pool.tintHue = ui.getFloat("tint_h", Pool.DEF_TINT_HUE);
+        pool.tintStrength = ui.getFloat("tint_s", 1f);
+        pool.tintBright = ui.getFloat("tint_b", 1f);
     }
 
     /** New sort order: tiles sink and rise again in the new order. */
@@ -538,6 +541,14 @@ public class LauncherActivity extends Activity {
                     boolean used = getWindow().getDecorView().dispatchGenericMotionEvent(ev);
                     ev.recycle();
                     log("WHEEL at " + pc[0].x + "," + pc[0].y + " used=" + used);
+                });
+                if (i.hasExtra("tint_h") || i.hasExtra("tint_s") || i.hasExtra("tint_b")) runOnUiThread(() -> {   // debug: = the tint sliders
+                    android.content.SharedPreferences.Editor e = getSharedPreferences("ui", MODE_PRIVATE).edit();
+                    if (i.hasExtra("tint_h")) e.putFloat("tint_h", i.getFloatExtra("tint_h", Pool.DEF_TINT_HUE));
+                    if (i.hasExtra("tint_s")) e.putFloat("tint_s", i.getFloatExtra("tint_s", 1f));
+                    if (i.hasExtra("tint_b")) e.putFloat("tint_b", i.getFloatExtra("tint_b", 1f));
+                    e.commit(); applySettings(); if (menu.shown()) menu.show();
+                    log("TINT h " + pool.tintHue + " s " + pool.tintStrength + " b " + pool.tintBright);
                 });
                 if (i.hasExtra("menu_page")) runOnUiThread(() -> { if (!menu.shown()) menu.show(); menu.openPage(i.getIntExtra("menu_page", 0)); });
                 if (i.hasExtra("menu_scroll")) runOnUiThread(() -> {   // debug: set (>= 0) or just report the gear menu's scroll

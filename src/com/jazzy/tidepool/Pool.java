@@ -317,6 +317,7 @@ public class Pool implements GLSurfaceView.Renderer {
         "#version 300 es\nprecision highp float; precision highp int;\n" +
         "in vec2 vWin; in vec2 vN; out vec4 o;\n" +
         "uniform sampler2D uBlur; uniform float uHasCam, uSceneDepth, uTime, uTint, uAmp, uGlow, uAqua, uFloorY;\n" +
+        "uniform vec3 uTintMul, uTintAdd, uSeaMul, uSeaAdd; uniform float uBright;\n" +
         "uniform vec3 uWinO, uWinR, uWinU, uWinN, uEye, uEyeW, uEyeAvg, uCamHead, uLensT; uniform mat3 uHeadInv, uLensR; uniform vec4 uIntr;\n" +
         "uniform float uRefr, uWaterBlur, uBevel; uniform vec2 uHalf, uSeaRot;\n" +
         NOISE_FN + HM_FN +
@@ -388,12 +389,14 @@ public class Pool implements GLSurfaceView.Renderer {
         "    } else if (tuv.x >= 0.) col = blurAt(tuv, uWaterBlur, gl_FragCoord.xy);\n" +
         // "amplified" passthrough (soft exposure curve) + soft Caribbean-blue tint
         "    col = mix(col, (1. - exp(-col*1.6)) / (1. - exp(-1.6)), uAmp);\n" +
-        "    col = mix(col, vec3(0.86, 1.0, 1.03)*col + vec3(0.0, 0.028, 0.034), uTint);\n" +
+        "    col = mix(col, uTintMul*col + uTintAdd, uTint);\n" +   // background tint (gear menu; default = Caribbean blue)
         "  }\n" +
         "  if (uAqua > 0.001) {\n" +                                        // the sea
         "    vec3 a = bev > 0.5 ? vec3(sea(dw - bend*0.07).r, sea(dw).g, sea(dw + bend*0.07).b)*1.06 + line*0.22 : sea(dw);\n" +
+        "    a = a*uSeaMul + uSeaAdd;\n" +                            // the same tint, relative to the default (sea unchanged at default)
         "    col = mix(col, a, uAqua); }\n" +
         "  col = mix(col, mix(col, vec3(0.82,0.87,0.95), 0.04) * 0.9, 1. - uAqua);\n" +   // light milky haze on the room
+        "  col *= uBright;\n" +                                                            // background brightness
         "  col += (hash(gl_FragCoord.xy + floor(uTime*24.)) - 0.5) * 0.015;\n" +           // fine grain
         "  col += spec;\n" +
         // bevel glow: soft light inside the crystal band, a bright inner edge, a halo bleeding onto
@@ -1444,6 +1447,7 @@ public class Pool implements GLSurfaceView.Renderer {
         GLES30.glUniform3f(U(p, "uEyeAvg"), eyeAvg[0], eyeAvg[1], eyeAvg[2]);
         GLES30.glUniform2f(U(p, "uSeaRot"), seaC, seaS);
         GLES30.glUniform1f(U(p, "uTint"), waterTint);
+        tintUniforms(p);
         GLES30.glUniform1f(U(p, "uAmp"), camAmp);
         GLES30.glUniform1f(U(p, "uGlow"), bevelGlow);
         boolean ok = camValid && haveReal && (lastFlags & 12) == 12;
@@ -1490,6 +1494,33 @@ public class Pool implements GLSurfaceView.Renderer {
     }
 
     volatile float waterTint = 1f;
+    /** Background tint (gear menu > Background tint): hue in degrees, strength (1 = the original Caribbean blue
+     *  look, 0 = none), brightness (1 = unchanged). Defaults reproduce the original tint. */
+    volatile float tintHue = DEF_TINT_HUE, tintStrength = 1f, tintBright = 1f;
+    static final float DEF_TINT_HUE = 191f;
+
+    static float[] tintRgb(float hue) {
+        int c = android.graphics.Color.HSVToColor(new float[]{((hue % 360) + 360) % 360, 1f, 1f});
+        return new float[]{((c >> 16) & 255) / 255f, ((c >> 8) & 255) / 255f, (c & 255) / 255f};
+    }
+
+    /** mul = mix(1, hue colour, 0.14 * strength), add = hue colour * 0.034 * strength (= the old fixed tint at
+     *  hue 191, strength 1). The sea gets the same tint divided by the default one, so it's untouched at defaults. */
+    void tintUniforms(int p) {
+        float[] c = tintRgb(tintHue), d = tintRgb(DEF_TINT_HUE);
+        float k = 0.14f * tintStrength, ka = 0.034f * tintStrength;
+        float[] mul = new float[3], add = new float[3], smul = new float[3], sadd = new float[3];
+        for (int i = 0; i < 3; i++) {
+            mul[i] = 1 + (c[i] - 1) * k; add[i] = c[i] * ka;
+            float dm = 1 + (d[i] - 1) * 0.14f, da = d[i] * 0.034f;
+            smul[i] = mul[i] / dm; sadd[i] = add[i] - da * smul[i];
+        }
+        GLES30.glUniform3f(U(p, "uTintMul"), mul[0], mul[1], mul[2]);
+        GLES30.glUniform3f(U(p, "uTintAdd"), add[0], add[1], add[2]);
+        GLES30.glUniform3f(U(p, "uSeaMul"), smul[0], smul[1], smul[2]);
+        GLES30.glUniform3f(U(p, "uSeaAdd"), sadd[0], sadd[1], sadd[2]);
+        GLES30.glUniform1f(U(p, "uBright"), tintBright);
+    }
 
     // ---------------------------------------------------------------- spatial sound
     // Horizon OS already places the panel's audio at the WINDOW (no documented opt-out), so a sound here only

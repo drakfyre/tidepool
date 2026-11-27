@@ -160,6 +160,8 @@ public class Apps {
         sortList(ctx, pm, a.list);
         // draw the cells in sorted order
         int style = ctx.getSharedPreferences("ui", Context.MODE_PRIVATE).getInt("style", WIDE);
+        // Store-art mode, app without Store art: fill the tile with its icon like art (Jazzy's experiment) or the classic small icon
+        boolean fillIcons = ctx.getSharedPreferences("ui", Context.MODE_PRIVATE).getBoolean("icon_fill", true);
         java.io.File artRoot = ArtCache.root(ctx);
         Canvas c = null;
         int cursor = 0;   // next free cell, over all pages
@@ -198,6 +200,17 @@ public class Apps {
                 if (ri != null && ri.getIconResource() != 0) icon = ri.loadIcon(pm);
                 else if (ri != null && ri.activityInfo.applicationInfo.icon != 0) icon = ri.activityInfo.applicationInfo.loadIcon(pm);
             } catch (Throwable t) { Log.w(LauncherActivity.TAG, "icon " + app.pkg + ": " + t); }
+            if (style != ICONS && fillIcons && icon != null) {
+                Bitmap ib = null;
+                try {
+                    ib = Bitmap.createBitmap(CELL, CELL, Bitmap.Config.ARGB_8888);
+                    Canvas ic = new Canvas(ib);
+                    ic.drawColor(0xff10121c);            // under transparent icon corners
+                    icon.setBounds(0, 0, CELL, CELL);
+                    icon.draw(ic);
+                } catch (Throwable t) { ib = null; }
+                if (ib != null) { drawArtCell(c, app, ib, cx0, cy0); ib.recycle(); continue; }
+            }
             drawCell(c, app, icon, cx0, cy0);
         }
         // favorites: copies at the top in the same (sort-mode) order; the originals stay in the full list,
