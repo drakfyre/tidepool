@@ -80,6 +80,7 @@ public class Pool implements GLSurfaceView.Renderer {
     float scroll = 0, vel = 0, dragVel = 0, lo = 0, hi = 0;
     boolean dragging = false, scrollInit = false;
     float[] hoverAmt = new float[0], pressAmt = new float[0];
+    float[] faceAmt = new float[0];   // 0 = on the drum, 1 = pulled out flat facing the window like the centre row (hover / press / launch)
     int hovered = -1, pressed = -1;
     volatile float hoverFx = -1, hoverFy = -1;   // pointer over the panel (fractions), <0 = none
     float riseT0 = -10;                          // entrance: tiles rise out of the water
@@ -857,7 +858,7 @@ public class Pool implements GLSurfaceView.Renderer {
         boolean first = apps == null || apps.list.size() != a.list.size();
         apps = a;
         int n = a.list.size();
-        if (hoverAmt.length != n) { hoverAmt = new float[n]; pressAmt = new float[n]; }
+        if (hoverAmt.length != n) { hoverAmt = new float[n]; pressAmt = new float[n]; faceAmt = new float[n]; }
         hovered = -1; pressed = -1;
         if (first && !scrollInit) riseT0 = t;
         if (sortHold) {   // the new order is here: rise from under the water with it (bouncy entrance)
@@ -1157,6 +1158,8 @@ public class Pool implements GLSurfaceView.Renderer {
         for (int i = 0; i < hoverAmt.length; i++) {
             hoverAmt[i] += ((i == hovered ? 1 : 0) - hoverAmt[i]) * (1 - (float) Math.exp(-dt * 12));
             pressAmt[i] += ((i == pressed ? 1 : 0) - pressAmt[i]) * (1 - (float) Math.exp(-dt * 18));
+            boolean face = i == hovered || i == pressed || i == launching;
+            faceAmt[i] += ((face ? 1 : 0) - faceAmt[i]) * (1 - (float) Math.exp(-dt * (face ? 9 : 6)));
         }
         tintAmt += ((hovered >= 0 || launching >= 0 ? 1 : 0) - tintAmt) * (1 - (float) Math.exp(-dt * 3));
         if (launching >= 0) {
@@ -1261,6 +1264,18 @@ public class Pool implements GLSurfaceView.Renderer {
             boolean wide = apps.list.get(i).wide;
             float y = drumR * (float) Math.sin(th);
             float z = pop - drumR * (1 - (float) Math.cos(th));
+            // hovered/pressed off the centre row: pull out of the water along the line of sight (so it stays under
+            // the pointer) and turn flat to face the window, like a hovered centre-row tile (Jazzy)
+            float fa = i < faceAmt.length ? faceAmt[i] : 0, rotTh = th;
+            if (fa > 0.001f) {
+                float fe = fa * fa * (3 - 2 * fa);
+                float zf = z + (pop - z) * fe;
+                float k = (ce[2] - zf) / Math.max(0.05f, ce[2] - z);
+                x = ce[0] + (x - ce[0]) * k;
+                y = ce[1] + (y - ce[1]) * k;
+                z = zf;
+                rotTh = th * (1 - fe);
+            }
             // tracker screen up: sink below the surface, staggered from the centre outwards (splashes + bubbles for free)
             float dk = Math.max(0, Math.min(1, downAmt * 1.35f - 0.035f * Math.abs(x / pitch) - 0.025f * Math.abs(tPos[i] - scroll)));
             z -= dk * dk * (0.14f + size * 1.1f);
@@ -1283,7 +1298,7 @@ public class Pool implements GLSurfaceView.Renderer {
             float[] m = new float[16];
             Matrix.setIdentityM(m, 0);
             Matrix.translateM(m, 0, x, y, z);
-            Matrix.rotateM(m, 0, (float) Math.toDegrees(-th), 1, 0, 0);
+            Matrix.rotateM(m, 0, (float) Math.toDegrees(-rotTh), 1, 0, 0);
             Matrix.rotateM(m, 0, tilt, 0, 1, 0.3f);
             Matrix.scaleM(m, 0, sc, sc, sc);
             if (recordVis) {   // did it just pass through the water surface?
