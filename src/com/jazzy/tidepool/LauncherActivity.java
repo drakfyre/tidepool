@@ -510,6 +510,7 @@ public class LauncherActivity extends Activity {
                 });
                 if (i.hasExtra("sort")) { getSharedPreferences("ui", MODE_PRIVATE).edit().putInt("sort", i.getIntExtra("sort", 0)).apply(); runOnUiThread(LauncherActivity.this::resort); }
                 if (i.hasExtra("evlog")) evLog = i.getBooleanExtra("evlog", false);
+                if (i.hasExtra("spaceprobe")) new Thread(LauncherActivity.this::spaceProbe).start();
                 if (i.hasExtra("skip")) pool.skip = i.getIntExtra("skip", 0);
                 if (i.hasExtra("wet")) pool.wetFx = i.getBooleanExtra("wet", true);
                 if (i.hasExtra("tap_amp")) pool.tapStrength = i.getFloatExtra("tap_amp", 2f);
@@ -562,6 +563,37 @@ public class LauncherActivity extends Activity {
                 return;
             } catch (Throwable t) { Log.i(TAG, "STEREO " + cls + ": " + t); }
         }
+    }
+
+    /** Debug: Horizon SpaceManager reference spaces (types 0..5) located in RAW (= the window-pose space),
+     *  next to the OpenXR head pose, to find how RAW relates to OpenXR's spaces. -> log.txt */
+    void spaceProbe() {
+        try {
+            Class<?> c = Class.forName("horizonos.app.volumetricwindow.spaces.SpaceManagerClient");
+            Class<?> sp = Class.forName("horizonos.app.volumetricwindow.spaces.SpaceManagerClient$Space");
+            Class<?> rs = Class.forName("horizonos.app.volumetricwindow.spaces.SpaceManagerClient$ReferenceSpace");
+            Object raw = c.getMethod("createRawReferenceSpace").invoke(null);
+            java.lang.reflect.Field h = c.getDeclaredField("sNativeHandle"); h.setAccessible(true);
+            long nh = h.getLong(null);
+            java.lang.reflect.Method cr = c.getDeclaredMethod("nativeSpaceCreateReference", long.class, int.class); cr.setAccessible(true);
+            java.lang.reflect.Constructor<?> k = rs.getDeclaredConstructor(long.class, int.class); k.setAccessible(true);
+            java.lang.reflect.Method gp = c.getMethod("getPose", sp, sp, long.class);
+            Object[] refs = new Object[6];
+            for (int t = 1; t < 6; t++) { long p = (Long) cr.invoke(null, nh, t); if (p != 0) refs[t] = k.newInstance(p, t); }
+            float[] hp = new float[28];
+            for (int n = 0; n < 3; n++) {
+                long now = System.nanoTime();
+                int f = com.example.stereowindow.HeadTracker.get(hp);
+                StringBuilder sb = new StringBuilder("SPACEPROBE flags=" + f + String.format(" xrStat p(%.3f %.3f %.3f) q(%.3f %.3f %.3f %.3f) xrStage p(%.3f %.3f %.3f)",
+                        hp[25], hp[26], hp[27], hp[21], hp[22], hp[23], hp[24], hp[11], hp[12], hp[13]));
+                for (int t = 1; t < 6; t++) if (refs[t] != null) {
+                    try { sb.append(" | t").append(t).append(' ').append(gp.invoke(null, refs[t], raw, now)); }
+                    catch (Throwable e) { sb.append(" | t").append(t).append(" err ").append(e.getCause()); }
+                }
+                log(sb.toString().replace("orientation = Vector4f", "q").replace("position = Vector3f", "p"));
+                Thread.sleep(700);
+            }
+        } catch (Throwable t) { log("SPACEPROBE failed: " + t); }
     }
 
     // ---------------------------------------------------------------- window pose, every display frame
