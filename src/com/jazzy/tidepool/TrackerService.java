@@ -345,7 +345,7 @@ public class TrackerService extends Service implements SensorEventListener, Moti
             b.addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_view, "Open Tidepool", open).build());
         }
         return b
-            .setContentTitle(String.format(Locale.US, "%.0f / %.0f kcal today", kcalToday, settings.goalKcal))
+            .setContentTitle(String.format(Locale.US, "Tidepool: %.0f / %.0f kcal today", kcalToday, settings.goalKcal))
             .setContentText(String.format(Locale.US, "%d / %.0f active min · %s · tap to open Tidepool", activeSecondsToday / 60, settings.goalActiveMin, state.replace('_', ' ')))
             .setCategory(Notification.CATEGORY_STATUS)
             .setShowWhen(false)
@@ -402,7 +402,7 @@ public class TrackerService extends Service implements SensorEventListener, Moti
     private double[] timelineSlot(int minute, String pkg) {
         Map<String, double[]> m = pendingMinutes.get(minute);
         if (m == null) { m = new HashMap<>(); pendingMinutes.put(minute, m); }
-        return slot(m, pkg, 2);
+        return slot(m, pkg, 3);   // [kcal, on-head seconds, active seconds]
     }
 
     /** One on-head second for an app (time columns only; kcal goes through {@link #credit}). */
@@ -410,7 +410,8 @@ public class TrackerService extends Service implements SensorEventListener, Moti
         double[] a = slot(appsToday, pkg, 3);
         a[0]++; a[2] += activeAdd;
         if (wear.stillRun() > 0) slot(stillApps, pkg, 3)[0]++;
-        timelineSlot(minute, pkg)[1]++;
+        double[] t = timelineSlot(minute, pkg);
+        t[1]++; t[2] += activeAdd;
     }
 
     /** Counts kcal toward today, the app, and the timeline minute it was burned in. */
@@ -439,7 +440,7 @@ public class TrackerService extends Service implements SensorEventListener, Moti
     }
 
     /**
-     * Appends finished minutes to files/timeline/<day>.csv ("minute,package,kcal,seconds").
+     * Appends finished minutes to files/timeline/<day>.csv ("minute,package,kcal,seconds,active_seconds").
      * The last two minutes stay in memory so an off-head take-back can still reach them.
      */
     private void flushTimeline(boolean all) {
@@ -455,7 +456,7 @@ public class TrackerService extends Service implements SensorEventListener, Moti
                 if (en.getKey() >= keepFrom) break;
                 for (Map.Entry<String, double[]> a : en.getValue().entrySet())
                     if (a.getValue()[1] > 0 || a.getValue()[0] > 0)
-                        w.write(String.format(Locale.US, "%d,%s,%.3f,%d\n", en.getKey(), a.getKey(), a.getValue()[0], (int) a.getValue()[1]));
+                        w.write(String.format(Locale.US, "%d,%s,%.3f,%d,%d\n", en.getKey(), a.getKey(), a.getValue()[0], (int) a.getValue()[1], (int) a.getValue()[2]));
                 it.remove();
             }
         } catch (Exception ex) { Log.w(TAG, "timeline write", ex); }
@@ -520,12 +521,12 @@ public class TrackerService extends Service implements SensorEventListener, Moti
             JSONObject labels = new JSONObject();
             for (String pkg : appsToday.keySet()) labels.put(pkg, apps.label(pkg));
             o.put("labels", labels);
-            // Timeline minutes not yet in the CSV, same columns: [minute, package, kcal, seconds]
+            // Timeline minutes not yet in the CSV, same columns: [minute, package, kcal, seconds, active seconds]
             JSONArray recent = new JSONArray();
             for (Map.Entry<Integer, Map<String, double[]>> en : pendingMinutes.entrySet())
                 for (Map.Entry<String, double[]> a : en.getValue().entrySet())
                     if (a.getValue()[1] > 0 || a.getValue()[0] > 0)
-                        recent.put(new JSONArray().put(en.getKey()).put(a.getKey()).put(Math.round(a.getValue()[0] * 1000) / 1000.0).put((int) a.getValue()[1]));
+                        recent.put(new JSONArray().put(en.getKey()).put(a.getKey()).put(Math.round(a.getValue()[0] * 1000) / 1000.0).put((int) a.getValue()[1]).put((int) a.getValue()[2]));
             o.put("recent", recent);
             o.put("updated_ms", System.currentTimeMillis());
             TrackerStore.write(this, TrackerStore.LIVE, o);

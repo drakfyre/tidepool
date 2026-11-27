@@ -54,6 +54,8 @@ final class TrackerScreen {
     int view = TODAY;
     String dayKey;                // Day view
     int calYear, calMonth;        // Calendar view
+    int chartMode = 0;            // Day chart: 0 calories, 1 time on your head, 2 active time
+    static final String[] CHART_MODES = {"Calories", "Time", "Active time"};
     boolean open;
 
     TrackerScreen(LauncherActivity act, FrameLayout parent) {
@@ -364,10 +366,26 @@ final class TrackerScreen {
         content.addView(pad(text(String.format(Locale.US, "%.0f / %.0f kcal · %s active · %s on your head", d.optDouble("kcal", 0), goalOf(d),
                 min(d.optDouble("active_s", 0)), min(d.optDouble("worn_s", 0))), 13, PINK), 4));
         Map<String, double[]>[] bins = timeline(dayKey);
-        boolean any = false;
-        for (Map<String, double[]> b : bins) if (b != null && !b.isEmpty()) { any = true; break; }
-        if (any) content.addView(new DayChart(act, bins), new LinearLayout.LayoutParams(-1, dp(170)));
-        else content.addView(pad(text("No timeline for this day.", 12, DIM), 8));
+        boolean any = false, anyActive = false;
+        for (Map<String, double[]> b : bins) if (b != null) for (double[] v : b.values()) { any = true; if (v[3] > 0) anyActive = true; }
+        LinearLayout modes = row();
+        for (int i = 0; i < 3; i++) {
+            final int k = i;
+            TextView c = chip(CHART_MODES[i], i == chartMode);
+            c.setOnClickListener(v -> { chartMode = k; show(DAY); });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.setMargins(0, dp(6), dp(6), dp(2));
+            modes.addView(c, lp);
+        }
+        content.addView(modes);
+        if (!any) content.addView(pad(text("No timeline for this day.", 12, DIM), 8));
+        else if (chartMode == 2 && !anyActive) content.addView(pad(text("No active-time data for this day (it's logged per minute from Tidepool 1.0 on).", 12, DIM), 8));
+        else {
+            DayChart dc = new DayChart(act, bins, chartMode);
+            content.addView(dc, new LinearLayout.LayoutParams(-1, dp(190)));
+            dc.post(() -> { int[] xy = new int[2]; dc.getLocationInWindow(xy); act.log("CHART at " + xy[0] + "," + xy[1] + " size " + dc.getWidth() + "x" + dc.getHeight() + " bins " + dc.lo + ".." + dc.hi + " mode " + chartMode); });
+            content.addView(text("Point at a bar (or touch it) to see what's in it.", 10, 0x80f4e8ff));
+        }
         content.addView(section("Apps"));
         appTable(d);
     }
@@ -383,7 +401,8 @@ final class TrackerScreen {
         } catch (Exception ignored) { }
     }
 
-    /** 144 ten-minute bins: app -> {kcal, seconds}, from timeline/<day>.csv (+ today's unwritten minutes). */
+    /** 144 ten-minute bins: app -> {kcal, seconds, -, active seconds (or 0), has-active flag}, from timeline/<day>.csv
+     *  ("minute,pkg,kcal,seconds[,active_seconds]"; the 5th column is newer) + today's unwritten minutes. */
     @SuppressWarnings("unchecked")
     Map<String, double[]>[] timeline(String key) {
         Map<String, double[]>[] bins = new HashMap[144];
@@ -393,41 +412,68 @@ final class TrackerScreen {
             while ((line = r.readLine()) != null) {
                 String[] v = line.split(",");
                 if (v.length < 4) continue;
-                try { add(bins, Integer.parseInt(v[0]), v[1], Double.parseDouble(v[2]), Double.parseDouble(v[3])); } catch (Exception ignored) { }
+                try { add(bins, Integer.parseInt(v[0]), v[1], Double.parseDouble(v[2]), Double.parseDouble(v[3]), v.length > 4 ? Double.parseDouble(v[4]) : -1); } catch (Exception ignored) { }
             }
         } catch (Exception ignored) { }
         if (today().equals(key)) {
             JSONArray rec = live().optJSONArray("recent");
             if (rec != null) for (int i = 0; i < rec.length(); i++) {
                 JSONArray e = rec.optJSONArray(i);
-                if (e != null) add(bins, e.optInt(0), e.optString(1), e.optDouble(2), e.optDouble(3));
+                if (e != null) add(bins, e.optInt(0), e.optString(1), e.optDouble(2), e.optDouble(3), e.length() > 4 ? e.optDouble(4) : -1);
             }
         }
         return bins;
     }
 
-    static void add(Map<String, double[]>[] bins, int minute, String pkg, double kcal, double s) {
+    /** activeS < 0 = this row has no active-time column (older files). v = {kcal, seconds, active seconds, has active}. */
+    static void add(Map<String, double[]>[] bins, int minute, String pkg, double kcal, double s, double activeS) {
         int b = Math.max(0, Math.min(143, minute / 10));
         if (bins[b] == null) bins[b] = new HashMap<>();
         double[] v = bins[b].get(pkg);
-        if (v == null) bins[b].put(pkg, v = new double[2]);
+        if (v == null) bins[b].put(pkg, v = new double[4]);
         v[0] += kcal; v[1] += s;
+        if (activeS >= 0) { v[2] += activeS; v[3] = 1; }
     }
 
+    /** The day as 10-minute bars stacked by app, in calories / minutes on your head / active minutes.
+     *  Hover (mouse) or touch a bar: a read-out with the slot, its total and each app's part. */
     final class DayChart extends View {
         final Map<String, double[]>[] bins;
+        final int mode;               // 0 kcal, 1 time, 2 active time
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        int lo = 143, hi = 0;
+        int lo = 143, hi = 0, sel = -1;
         double max = 0.5;
-        DayChart(Context c, Map<String, double[]>[] bins) {
+        DayChart(Context c, Map<String, double[]>[] bins, int mode) {
             super(c);
-            this.bins = bins;
+            this.bins = bins; this.mode = mode;
             for (int i = 0; i < 144; i++) if (bins[i] != null && !bins[i].isEmpty()) {
                 lo = Math.min(lo, i); hi = Math.max(hi, i);
-                double s = 0; for (double[] v : bins[i].values()) s += v[0];
+                double s = 0; for (double[] v : bins[i].values()) s += val(v);
                 max = Math.max(max, s);
             }
+            if (mode != 0) max = Math.max(max, 60);   // time modes: at least a full minute scale
             lo = Math.max(0, (lo / 6) * 6); hi = Math.min(143, ((hi / 6) + 1) * 6 - 1);   // whole hours
+            setFocusable(true);
+        }
+        /** This app-bin's value in the chart's unit (kcal or seconds). */
+        double val(double[] v) { return mode == 0 ? v[0] : mode == 1 ? v[1] : v[2]; }
+        String fmt(double x) {
+            if (mode == 0) return String.format(Locale.US, x < 10 ? "%.1f kcal" : "%.0f kcal", x);
+            long sec = Math.round(x);
+            return sec >= 60 ? (sec / 60) + " min" + (sec % 60 > 0 ? " " + (sec % 60) + " s" : "") : sec + " s";
+        }
+        float barW() { return getWidth() / (float) (hi - lo + 1); }
+        int binAt(float x) { int i = lo + (int) (x / barW()); return i < lo || i > hi ? -1 : i; }
+        @Override public boolean onHoverEvent(MotionEvent e) {
+            int a = e.getActionMasked();
+            int s2 = a == MotionEvent.ACTION_HOVER_EXIT ? -1 : binAt(e.getX());
+            if (s2 != sel) { sel = s2; invalidate(); }
+            return true;
+        }
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            int a = e.getActionMasked();
+            if (a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_MOVE) { getParent().requestDisallowInterceptTouchEvent(true); int s2 = binAt(e.getX()); if (s2 != sel) { sel = s2; invalidate(); } }
+            return true;
         }
         @Override protected void onDraw(Canvas c) {
             float w = getWidth(), h = getHeight() - dp(18);
@@ -436,22 +482,57 @@ final class TrackerScreen {
             for (int i = lo; i <= hi; i++) {
                 if (bins[i] == null) continue;
                 float y = h;
+                if (i == sel) { p.setColor(0x22ffffff); c.drawRect((i - lo) * bw, 0, (i - lo + 1) * bw, h, p); }
                 for (Map.Entry<String, double[]> e : bins[i].entrySet()) {   // stacked by app
-                    float bh = (float) (e.getValue()[0] / max * (h - dp(4)));
+                    float bh = (float) (val(e.getValue()) / max * (h - dp(4)));
                     if (bh < 0.5f) continue;
                     p.setColor(appColor(e.getKey()));
+                    if (sel >= 0 && i != sel) p.setAlpha(150);
                     c.drawRect((i - lo) * bw + 1, y - bh, (i - lo + 1) * bw - 1, y, p);
                     y -= bh;
                 }
             }
+            p.setAlpha(255);
             p.setColor(0x44ffffff);
             c.drawRect(0, h, w, h + 1, p);
-            p.setTextSize(dp(10)); p.setColor(DIM); p.setTextAlign(Paint.Align.CENTER);
+            p.setTextSize(dp(10)); p.setColor(DIM);
             int step = n > 72 ? 18 : n > 36 ? 12 : 6;   // label every 3 / 2 / 1 hours
             for (int i = lo; i <= hi + 1; i += step) {   // edge labels hug the edges so they aren't clipped
                 float x = (i - lo) * bw;
                 p.setTextAlign(x < dp(16) ? Paint.Align.LEFT : x > w - dp(16) ? Paint.Align.RIGHT : Paint.Align.CENTER);
                 c.drawText((i / 6) + ":00", x, h + dp(14), p);
+            }
+            if (sel >= 0) tooltip(c, sel, bw, w);
+        }
+        /** "19:20–19:30 · 8.4 kcal" then one line per app, biggest first, in the app's colour. */
+        void tooltip(Canvas c, int b, float bw, float w) {
+            ArrayList<Map.Entry<String, double[]>> parts = new ArrayList<>();
+            double total = 0;
+            if (bins[b] != null) for (Map.Entry<String, double[]> e : bins[b].entrySet()) if (val(e.getValue()) > 0.0001) { parts.add(e); total += val(e.getValue()); }
+            Collections.sort(parts, (x, y) -> Double.compare(val(y.getValue()), val(x.getValue())));
+            String head = String.format(Locale.US, "%d:%02d–%d:%02d  ·  ", b / 6, (b % 6) * 10, (b + 1) / 6, ((b + 1) % 6) * 10) + (parts.isEmpty() ? "nothing" : fmt(total));
+            float ts = dp(11), lh = dp(15), padx = dp(8);
+            p.setTextSize(ts); p.setTextAlign(Paint.Align.LEFT);
+            float tw = p.measureText(head);
+            int shown = Math.min(5, parts.size());
+            String[] lines = new String[shown];
+            for (int k = 0; k < shown; k++) {
+                lines[k] = "● " + label(parts.get(k).getKey()) + "  " + fmt(val(parts.get(k).getValue()));
+                tw = Math.max(tw, p.measureText(lines[k]));
+            }
+            float bwid = tw + padx * 2, bh = lh * (shown + 1) + dp(8);
+            float cx = (b - lo + 0.5f) * bw;
+            float x0 = Math.max(0, Math.min(w - bwid, cx - bwid / 2)), y0 = dp(2);
+            p.setColor(0xee141026);
+            c.drawRoundRect(new RectF(x0, y0, x0 + bwid, y0 + bh), dp(8), dp(8), p);
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(1)); p.setColor(0x99ff9fd0);
+            c.drawRoundRect(new RectF(x0, y0, x0 + bwid, y0 + bh), dp(8), dp(8), p);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(0xffffffff);
+            c.drawText(head, x0 + padx, y0 + lh, p);
+            for (int k = 0; k < shown; k++) {
+                p.setColor(appColor(parts.get(k).getKey()));
+                c.drawText(lines[k], x0 + padx, y0 + lh * (k + 2), p);
             }
         }
     }

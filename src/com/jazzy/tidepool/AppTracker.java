@@ -30,7 +30,6 @@ final class AppTracker {
         "com.oculus.os.", "com.oculus.shellenv", "com.oculus.vrguardianservice", "com.oculus.systemactivities",
         "com.android.systemui", "com.android.permissioncontroller", "com.meta.handseducationmodule",
         "com.android.packageinstaller", "com.google.android.packageinstaller", "android",
-        "com.jazzy.tidepool",   // time in our own launcher counts as "Menus" too
     };
 
     private final Context ctx;

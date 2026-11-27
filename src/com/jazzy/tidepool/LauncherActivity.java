@@ -574,7 +574,18 @@ public class LauncherActivity extends Activity {
                     getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("onboarded", false).commit();
                     menu.openPage(TrackerPages.PAGE_WELCOME);
                 });
+                if (i.hasExtra("hover_px")) runOnUiThread(() -> {   // debug: a real mouse-hover event at (x, y) px through the window
+                    MotionEvent.PointerProperties[] pp = {new MotionEvent.PointerProperties()};
+                    pp[0].id = 0; pp[0].toolType = MotionEvent.TOOL_TYPE_MOUSE;
+                    MotionEvent.PointerCoords[] pc = {new MotionEvent.PointerCoords()};
+                    pc[0].x = i.getFloatExtra("hover_px", 0); pc[0].y = i.getFloatExtra("hover_py", 0);
+                    long now = android.os.SystemClock.uptimeMillis();
+                    MotionEvent ev = MotionEvent.obtain(now, now, MotionEvent.ACTION_HOVER_MOVE, 1, pp, pc, 0, 0, 1, 1, 0, 0, android.view.InputDevice.SOURCE_MOUSE, 0);
+                    getWindow().getDecorView().dispatchGenericMotionEvent(ev);
+                    ev.recycle();
+                });
                 if (i.hasExtra("tracker")) runOnUiThread(() -> { if (i.getBooleanExtra("tracker", true)) openTracker(); else closeTracker(); });   // debug: = the pill
+                if (i.hasExtra("chart_mode")) runOnUiThread(() -> { tracker.chartMode = i.getIntExtra("chart_mode", 0); tracker.show(TrackerScreen.DAY); });
                 if (i.hasExtra("tracker_view")) runOnUiThread(() -> { tracker.dayKey = i.hasExtra("tracker_day") ? i.getStringExtra("tracker_day") : tracker.dayKey; tracker.show(i.getIntExtra("tracker_view", 0)); });
                 if (i.hasExtra("menu_page")) runOnUiThread(() -> { if (!menu.shown()) menu.show(); menu.openPage(i.getIntExtra("menu_page", 0)); });
                 if (i.hasExtra("menu_scroll")) runOnUiThread(() -> {   // debug: set (>= 0) or just report the gear menu's scroll
