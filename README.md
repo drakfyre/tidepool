@@ -63,7 +63,7 @@ app-op, Android asks you to tap to confirm instead.
   Needs `pm grant com.jazzy.tidepool android.permission.POST_NOTIFICATIONS`.
 
 - **Gear menu** (top-right, 0.9): volume + mute, sound position strength (Off/Gentle/Normal/Strong), art style
-  (Wide/Square/Icons), sort (A to Z / Recently used / Most used / Recently installed; pins always first; launches
+  (Wide/Square/Icons), sort (A to Z / Recently used / Most used / Recently updated / Recently installed; pins always first; launches
   counted by Tidepool itself in prefs "usage"), effects (wet tiles, fish, galaxy on/off), window size (save current as the
   default / reset to the standard 671x500 dp). The panel no longer auto-remembers every resize. Top-left stays the
   background button.

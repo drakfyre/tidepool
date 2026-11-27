@@ -54,8 +54,8 @@ public class Apps {
     static final int WIDE = 0, SQUARE = 1, ICONS = 2;
 
     // ---------------------------------------------------------------- sorting (favorites are also copied to the top, same order)
-    static final int SORT_AZ = 0, SORT_RECENT = 1, SORT_MOST = 2, SORT_NEW = 3;
-    static final String[] SORT_NAMES = {"A to Z", "Recently used", "Most used", "Recently installed"};
+    static final int SORT_AZ = 0, SORT_RECENT = 1, SORT_MOST = 2, SORT_UPDATED = 3, SORT_INSTALLED = 4;
+    static final String[] SORT_NAMES = {"A to Z", "Recently used", "Most used", "Recently updated", "Recently installed"};
 
     /** Launches are counted by Tidepool itself (prefs "usage": key.t = last launch ms, key.n = count). */
     static void recordLaunch(Context ctx, App app) {
@@ -73,7 +73,8 @@ public class Apps {
             long v = 0;
             if (mode == SORT_RECENT) v = u.getLong(k + ".t", 0);
             else if (mode == SORT_MOST) v = u.getInt(k + ".n", 0);
-            else if (mode == SORT_NEW) { try { v = pm.getPackageInfo(a.pkg, 0).lastUpdateTime; } catch (Exception ignored) { } }
+            else if (mode == SORT_UPDATED) { try { v = pm.getPackageInfo(a.pkg, 0).lastUpdateTime; } catch (Exception ignored) { } }
+            else if (mode == SORT_INSTALLED) { try { v = pm.getPackageInfo(a.pkg, 0).firstInstallTime; } catch (Exception ignored) { } }
             key.put(a, v);
         }
         Collections.sort(list, (x, y) -> {
