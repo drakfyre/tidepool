@@ -214,6 +214,29 @@ while resumed and needs two matching readings to switch between the room and the
   `getPackageArchiveInfo` can return null on Horizon OS: tolerate it, since PackageInstaller still
   enforces the package name, signing key and version.
 
+## 10b. Permissions without a computer
+
+Horizon's Settings app hides Android's "special app access" pages. The usual intents
+(`android.settings.USAGE_ACCESS_SETTINGS` etc.) resolve to `com.oculus.vrshell/.intents.AndroidIntentsRelayActivity`,
+which lands in Meta's Settings. **But the same action with `Uri "package:<your package>"` resolves straight to the real
+`com.android.settings` page for your app**, and it opens as a normal panel where the user can flip the switch. Verified
+on Meta OS v209 (Tidepool, gear menu > Permissions; `Permissions.java`):
+
+| Permission | Intent action (+ `package:` Uri) | Opens |
+|---|---|---|
+| Install unknown apps (silent self-updates) | `android.settings.MANAGE_UNKNOWN_APP_SOURCES` | Install unknown apps → Allow from this source |
+| Usage access (UsageStatsManager) | `android.settings.USAGE_ACCESS_SETTINGS` | Permit usage access |
+| All files access | `android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION` | Allow this app to manage your files |
+| Display over other apps | `android.settings.action.MANAGE_OVERLAY_PERMISSION` | (resolves to the real page with or without the Uri) |
+
+Camera (`android.permission.CAMERA` + `horizonos.permission.HEADSET_CAMERA`, both "dangerous") and
+`POST_NOTIFICATIONS` use the ordinary runtime permission popup. Android's **Developer options** (home of Wireless
+debugging) open directly: `com.android.settings/.Settings$DevelopmentSettingsDashboardActivity` is exported.
+Check with `cmd package resolve-activity --brief -a <action> -d package:<pkg>`.
+
+Usage stats on Quest: `com.oculus.vrshell` and `com.oculus.systemux` (home, panels, Library) are reported as in use
+nearly all the time; leave them out of "most/recently used".
+
 ## 11. Sound
 
 Horizon **spatializes panel audio at the window** with no documented opt-out (Android's Spatializer is off;
