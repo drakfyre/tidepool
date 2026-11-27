@@ -35,6 +35,14 @@ public class Apps {
         int color = 0xff6a7cff;     // average icon colour (tile glass tint, galaxy tint on hover)
         int page, cell;             // atlas position (a wide tile uses cell and cell+1)
         boolean wide;               // drawn from landscape art: a tile two columns wide
+        boolean favCopy;            // the copy of a favorite shown at the top (the original stays in the full list)
+        boolean rowBreak;           // start a new row here (the full list after the favorites)
+        App favorite() {            // a copy for the favorites section: same art cell (star included), same app
+            App c = new App();
+            c.label = label; c.pkg = pkg; c.cls = cls; c.vr = vr; c.pinned = pinned;
+            c.color = color; c.page = page; c.cell = cell; c.wide = wide; c.favCopy = true;
+            return c;
+        }
         ComponentName comp() { return new ComponentName(pkg, cls); }
     }
 
@@ -45,7 +53,7 @@ public class Apps {
     // tile styles (switch in the panel corner): wide art first / square art first / classic icons
     static final int WIDE = 0, SQUARE = 1, ICONS = 2;
 
-    // ---------------------------------------------------------------- sorting (pins always first)
+    // ---------------------------------------------------------------- sorting (favorites are also copied to the top, same order)
     static final int SORT_AZ = 0, SORT_RECENT = 1, SORT_MOST = 2, SORT_NEW = 3;
     static final String[] SORT_NAMES = {"A to Z", "Recently used", "Most used", "Recently installed"};
 
@@ -69,7 +77,6 @@ public class Apps {
             key.put(a, v);
         }
         Collections.sort(list, (x, y) -> {
-            if (x.pinned != y.pinned) return x.pinned ? -1 : 1;
             if (mode != SORT_AZ) { int c = Long.compare(key.get(y), key.get(x)); if (c != 0) return c; }   // biggest first
             return x.label.compareToIgnoreCase(y.label);
         });
@@ -170,8 +177,16 @@ public class Apps {
             } catch (Throwable t) { Log.w(LauncherActivity.TAG, "icon " + app.pkg + ": " + t); }
             drawCell(c, app, icon, cx0, cy0);
         }
+        // favorites: copies at the top in the same (sort-mode) order; the originals stay in the full list,
+        // which then starts on a new row
+        List<App> favs = new ArrayList<>();
+        for (App x : a.list) if (x.pinned) favs.add(x.favorite());
+        if (!favs.isEmpty()) {
+            a.list.get(0).rowBreak = true;
+            a.list.addAll(0, favs);
+        }
         try (java.io.FileWriter fw = new java.io.FileWriter(new java.io.File(ctx.getFilesDir(), "apps.txt"))) {
-            for (App x : a.list) fw.write((x.pinned ? "* " : "  ") + (x.vr ? "VR " : "2D ") + x.label + "  " + x.pkg + "/" + x.cls + "\n");
+            for (App x : a.list) fw.write((x.favCopy ? "F " : x.pinned ? "* " : "  ") + (x.vr ? "VR " : "2D ") + x.label + "  " + x.pkg + "/" + x.cls + "\n");
         } catch (Exception ignored) { }
         Log.i(LauncherActivity.TAG, "APPS " + a.list.size() + " apps, " + a.pages.size() + " atlas pages, "
                 + (System.currentTimeMillis() - t0) + " ms");

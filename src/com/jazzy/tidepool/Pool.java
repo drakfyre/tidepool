@@ -1047,7 +1047,7 @@ public class Pool implements GLSurfaceView.Renderer {
         float pos = 0, prevHalf = 0;
         for (int i = 0; i <= n; i++) {
             int u = i < n ? (apps.list.get(i).wide && cols >= 2 ? 2 : 1) : 0;
-            if (i == n || used + u > cols) {          // close the row: centre it
+            if (i == n || used + u > cols || (used > 0 && apps.list.get(i).rowBreak)) {   // close the row: centre it
                 if (i > rowStart) {
                     boolean alone = i - rowStart == 1 && apps.list.get(rowStart).wide && cols > 2;
                     float f = alone ? big : 1;

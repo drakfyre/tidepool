@@ -30,7 +30,8 @@ app-op, Android asks you to tap to confirm instead.
 - Tap: the tile hops, dives into the water with a splash, galaxy flares, app launches.
   Coming back, all tiles rise out of the water again.
 - Drag up/down or thumbstick: spin the rolodex (rows sink at the top and bottom). Tap open water: ripple.
-- Long-press a tile: pin it to the top (star), again to unpin.
+- Long-press a tile: favorite it (star), again to unfavorite. Favorites get a copy at the top, in the current sort
+  order; the original stays in the full list (star too), which starts on a new row after them.
 - Tiles coming up out of the water are wet: a film drains down the face, leaving beads that wobble, then run off
   as little lenses (flipped art) leaving rivulets like water on a camera lens (MGS2 style: soft streaks that smear the art
   down the run, bright edges, thin + fade), all gone in ~3 s (WET_FN in Pool; `--ez wet false` to turn off).
