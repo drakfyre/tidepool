@@ -87,7 +87,7 @@ public class LauncherActivity extends Activity {
         styleBtn.setOnClickListener(v -> menu.toggle());   // the gear: settings menu (art style lives in there now)
         FrameLayout.LayoutParams sl = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT, android.view.Gravity.TOP | android.view.Gravity.END);
-        sl.setMargins(0, 30, 34, 0);
+        sl.setMargins(0, 44, 34, 0);
         root.addView(styleBtn, sl);
         updateStyleBtn();
         // background switch, top-left corner: Auto (sea unless Fathom is in passthrough) -> Room -> Sea
@@ -101,7 +101,7 @@ public class LauncherActivity extends Activity {
         bgBtn.setOnClickListener(v -> setBg((bgMode() + 1) % 3));
         FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT, android.view.Gravity.TOP | android.view.Gravity.START);
-        bl.setMargins(34, 30, 0, 0);
+        bl.setMargins(34, 44, 0, 0);
         root.addView(bgBtn, bl);
         // calorie pill, top centre (launcher + tracking): today's kcal, opens the tracker
         kcalBtn = new TextView(this);
@@ -114,7 +114,7 @@ public class LauncherActivity extends Activity {
         kcalBtn.setOnClickListener(v -> { if (tracker.open) closeTracker(); else openTracker(); });
         FrameLayout.LayoutParams kl = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT, android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL);
-        kl.setMargins(0, 30, 0, 0);
+        kl.setMargins(0, 44, 0, 0);
         root.addView(kcalBtn, kl);
         kcalBtn.post(kcalTick);
         updateBgBtn();
@@ -479,7 +479,7 @@ public class LauncherActivity extends Activity {
         }
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT, android.view.Gravity.BOTTOM);
-        lp.setMargins(30, 0, 30, 26);
+        lp.setMargins(30, 0, 30, 40);
         root.addView(sortBar, root.indexOfChild(menu.scrim), lp);   // below the menu
         updateSortBar();
     }
