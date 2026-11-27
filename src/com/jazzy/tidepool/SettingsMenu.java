@@ -183,7 +183,7 @@ class SettingsMenu {
         // Store art is always used (the Store art / Icons choice was removed, Jazzy 2026-11-27); only apps without it are a choice
         if (ArtCache.WIDE_SOURCE) choice("Art", new String[]{"Wide", "Square"}, act.style() == Apps.WIDE ? 0 : 1, i -> act.setStyle(i == 0 ? Apps.WIDE : Apps.SQUARE));
         choice("Apps without Store art", new String[]{"Fill", "Small icon"}, ui().getBoolean("icon_fill", true) ? 0 : 1,
-                i -> { ui().edit().putBoolean("icon_fill", i == 0).commit(); act.reloadApps(); });
+                i -> { ui().edit().putBoolean("icon_fill", i == 0).commit(); act.gl.queueEvent(act.pool::holdForReload); act.reloadApps(); });
         choice("Sort", Apps.SORT_NAMES, ui().getInt("sort", Apps.SORT_AZ), i -> { ui().edit().putInt("sort", i).apply(); act.resort(); });
 
         // the calorie tracker's own settings (its screen is for looking, this is for changing)

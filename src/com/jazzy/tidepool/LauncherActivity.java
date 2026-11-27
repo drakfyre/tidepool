@@ -315,7 +315,7 @@ public class LauncherActivity extends Activity {
         getSharedPreferences("ui", MODE_PRIVATE).edit().putInt("style", st).commit();
         updateStyleBtn();
         log("STYLE " + STYLE_NAMES[st]);
-        gl.queueEvent(() -> { pool.flare = Math.max(pool.flare, 0.6f); pool.riseT0 = pool.t + 0.35f; });   // sink, then rise in the new style
+        gl.queueEvent(pool::holdForReload);   // sink and stay under until the reload lands   // sink, then rise in the new style
         reloadApps();
     }
 
@@ -458,7 +458,7 @@ public class LauncherActivity extends Activity {
     /** New sort order: tiles sink and rise again in the new order. */
     void resort() {
         log("SORT " + Apps.SORT_NAMES[getSharedPreferences("ui", MODE_PRIVATE).getInt("sort", 0)]);
-        gl.queueEvent(() -> { pool.flare = Math.max(pool.flare, 0.6f); pool.riseT0 = pool.t + 0.35f; });
+        gl.queueEvent(pool::holdForReload);   // sink and stay under until the reload lands
         reloadApps();
     }
 
@@ -776,7 +776,7 @@ public class LauncherActivity extends Activity {
         // the tracker's milestone pop-ups are notifications: ask now if we can't post them yet
         if (Features.tracking(this) && !Permissions.granted(this, "android.permission.POST_NOTIFICATIONS"))
             Permissions.request(this, Permissions.REQ_NOTIFY, "android.permission.POST_NOTIFICATIONS");
-        gl.queueEvent(() -> { pool.flare = Math.max(pool.flare, 0.6f); pool.riseT0 = pool.t + 0.35f; });
+        gl.queueEvent(pool::holdForReload);   // sink and stay under until the reload lands
         reloadApps();
     }
 

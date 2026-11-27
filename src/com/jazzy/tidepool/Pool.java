@@ -860,6 +860,12 @@ public class Pool implements GLSurfaceView.Renderer {
         if (hoverAmt.length != n) { hoverAmt = new float[n]; pressAmt = new float[n]; }
         hovered = -1; pressed = -1;
         if (first && !scrollInit) riseT0 = t;
+        if (sortHold) {   // the new order is here: rise from under the water with it (bouncy entrance)
+            sortHold = false;
+            if (!tilesDown) downAmt = 0;
+            riseT0 = t;
+            Log.i(TAG, String.format("SORTHOLD rise at t=%.2f with %d apps, first: %s", t, a.list.size(), a.list.isEmpty() ? "-" : a.list.get(0).label));
+        }
     }
 
     /** Back from a launched app (or freshly shown): everything rises out of the water again. */
@@ -1103,9 +1109,22 @@ public class Pool implements GLSurfaceView.Renderer {
     /** The calorie tracker screen is up: every tile sinks under the water (and rises again when it closes). */
     volatile boolean tilesDown = false;
     float downAmt = 0;
+    /** A re-sort / restyle is loading: the tiles sink and stay under until the new list arrives (takeApps), then
+     *  rise in the new order (Jazzy: they used to come back up unsorted and then jump). GL thread only. */
+    boolean sortHold = false;
+    float sortHoldUntil = 0;
+
+    void holdForReload() {
+        sortHold = true;
+        sortHoldUntil = t + 8;   // safety: never stay under forever if loading fails
+        flare = Math.max(flare, 0.6f);
+        Log.i(TAG, String.format("SORTHOLD under at t=%.2f", t));
+    }
 
     void animate(float dt) {
-        downAmt += ((tilesDown ? 1 : 0) - downAmt) * (1 - (float) Math.exp(-dt * (tilesDown ? 3.2f : 2.6f)));
+        if (sortHold && t > sortHoldUntil) { sortHold = false; riseT0 = t; }
+        boolean down = tilesDown || sortHold;
+        downAmt += ((down ? 1 : 0) - downAmt) * (1 - (float) Math.exp(-dt * (down ? 3.2f : 2.6f)));
         if (!dragging) {
             scroll += vel * dt;
             vel *= (float) Math.exp(-dt * 3.0f);
