@@ -20,8 +20,6 @@ it uses (stereo panels, hidden OpenXR head tracking, the RAW window space, hidde
 
    With adb it's also: `adb shell pm grant com.jazzy.tidepool android.permission.CAMERA` (+ `horizonos.permission.HEADSET_CAMERA`,
    `android.permission.POST_NOTIFICATIONS`), `adb shell appops set com.jazzy.tidepool <REQUEST_INSTALL_PACKAGES|GET_USAGE_STATS|SYSTEM_ALERT_WINDOW|MANAGE_EXTERNAL_STORAGE> allow`.
-   Gear menu > Permissions > **Wireless debugging guide** walks through adb on the headset for anything that may
-   need it later (nothing does right now).
 
 **Updates:** Tidepool keeps itself up to date from this repo's latest release (90 s after it starts, then
 every 6 hours; gear menu > Updates: Auto-update On/Off, Check now). Without the `REQUEST_INSTALL_PACKAGES`

@@ -379,7 +379,7 @@ final class TrackerScreen {
         }
         content.addView(modes);
         if (!any) content.addView(pad(text("No timeline for this day.", 12, DIM), 8));
-        else if (chartMode == 2 && !anyActive) content.addView(pad(text("No active-time data for this day (it's logged per minute from Tidepool 1.0 on).", 12, DIM), 8));
+        else if (chartMode == 2 && !anyActive) content.addView(pad(text("No active-time data for this day.", 12, DIM), 8));
         else {
             DayChart dc = new DayChart(act, bins, chartMode);
             content.addView(dc, new LinearLayout.LayoutParams(-1, dp(190)));

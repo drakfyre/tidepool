@@ -85,7 +85,7 @@ class SettingsMenu {
     }
 
     ScrollView scroll;
-    /** 0 = main settings, 1 = wireless debugging guide (a subpage). */
+    /** 0 = main settings (1 was the wireless debugging guide, removed). */
     int page = 0, shownPage = -1;
 
     void openPage(int p) { page = p; show(); }
@@ -134,7 +134,6 @@ class SettingsMenu {
             TextView close = chip("✕", false); close.setOnClickListener(v -> hide()); tr.addView(close);
         }
         card.addView(tr);
-        if (page == 1) { adbGuide(); scrim.setVisibility(View.VISIBLE); return; }
         if (page == TrackerPages.PAGE_WELCOME) { tp.welcome(); scrim.setVisibility(View.VISIBLE); return; }
 
         // features: two switches (onboarding sets them); at least one stays on
@@ -142,13 +141,7 @@ class SettingsMenu {
         boolean fl = Features.launcher(act), ft = Features.tracking(act);
         choice("Launcher (app tiles)", new String[]{"On", "Off"}, fl ? 0 : 1, i -> act.setFeatures(i == 0, Features.tracking(act), true));
         choice("Calorie tracking", new String[]{"On", "Off"}, ft ? 0 : 1, i -> act.setFeatures(Features.launcher(act), i == 0, false));
-        if (ft) {
-            Flow tf = flow();
-            TextView open = chip("🔥 Calorie tracker ›", false);
-            open.setOnClickListener(v -> act.openTracker());
-            tf.addView(open);
-            card.addView(tf);
-        }
+        if (ft) card.addView(text("(Click the calorie readout to open)", 11, 0xb0f4e8ff));
 
         // sound
         section("Sound");
@@ -231,11 +224,6 @@ class SettingsMenu {
             pr.addView(b);
             card.addView(pr);
         }
-        Flow gr = flow();
-        TextView guide = chip("Wireless debugging guide ›", false);
-        guide.setOnClickListener(v -> openPage(1));
-        gr.addView(guide);
-        card.addView(gr);
 
         // boot
         section("On headset startup");
@@ -269,39 +257,6 @@ class SettingsMenu {
         ver.setPadding(0, dp(10), 0, 0);
         card.addView(ver);
         scrim.setVisibility(View.VISIBLE);
-    }
-
-    /** Subpage: how to set up wireless debugging, for grants only adb can give (Permissions.ADB_ONLY). */
-    void adbGuide() {
-        int muted = 0xb0f4e8ff;
-        if (Permissions.ADB_ONLY.length == 0)
-            card.addView(text("Good news: everything Tidepool uses right now can be allowed in the Permissions section, "
-                    + "no computer needed. This guide is here for features that may need more later.", 12, AQUA));
-        section("1. Developer Mode");
-        card.addView(text("In the Meta Horizon phone app: Menu > Devices > your headset > Headset settings > Developer Mode "
-                + "> On. (Needs a free Meta developer account.) Restart the headset if Developer options don't appear.", 12, muted));
-        section("2. Wireless debugging");
-        card.addView(text("Open Android's Developer options (the button below; Horizon's own Settings hides them), "
-                + "scroll down to Wireless debugging, turn it on and allow your network.", 12, muted));
-        Flow d = flow();
-        TextView dev = chip("Open Developer options", false);
-        dev.setOnClickListener(v -> Permissions.developerOptions(act));
-        d.addView(dev);
-        card.addView(d);
-        section("3. Pair and connect");
-        card.addView(text("Tap “Pair device with pairing code”. On a computer on the same Wi-Fi run "
-                + "adb pair IP:PAIR-PORT and enter the 6-digit code, then adb connect IP:PORT (the port on the main "
-                + "Wireless debugging screen, not the pairing one). Or stay in the headset with an on-device adb app "
-                + "(Shizuku, LADB or Termux's adb), which pair the same way.", 12, muted));
-        section("4. Grant");
-        if (Permissions.ADB_ONLY.length == 0) card.addView(text("Nothing to grant over adb right now.", 12, muted));
-        for (String[] g : Permissions.ADB_ONLY) {
-            card.addView(text(g[0], 13, PINK));
-            TextView cmd = text("adb shell " + g[1], 12, AQUA);
-            cmd.setTextIsSelectable(true);
-            card.addView(cmd);
-        }
-        card.addView(text("Wireless debugging turns itself off after a restart or a Wi-Fi change; grants stay.", 11, 0x80f4e8ff));
     }
 
     View swatch;
