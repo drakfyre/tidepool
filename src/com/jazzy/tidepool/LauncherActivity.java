@@ -416,7 +416,7 @@ public class LauncherActivity extends Activity {
                     float[] sp = pool.spatial((i.getFloatExtra("snd_x", 0.5f) - 0.5f) * pool.lastW, (0.5f - i.getFloatExtra("snd_y", 0.5f)) * pool.lastH, 0);
                     if (i.getBooleanExtra("snd_dive", false)) sounds.dive(sp); else sounds.plop(sp);
                 }
-                if (i.hasExtra("row_sound") && sounds != null) sounds.rowVolume = i.getFloatExtra("row_sound", 0.25f);
+                if (i.hasExtra("row_sound") && sounds != null) sounds.rowVolume = i.getFloatExtra("row_sound", 0.08f);
                 if (i.hasExtra("gputime")) pool.gpu.on = i.getBooleanExtra("gputime", false);
                 if (i.hasExtra("tap_x")) {
                     float x = i.getFloatExtra("tap_x", 0.5f), y = i.getFloatExtra("tap_y", 0.5f);
