@@ -567,6 +567,12 @@ public class LauncherActivity extends Activity {
                     e.commit(); applySettings(); if (menu.shown()) menu.show();
                     log("TINT h " + pool.tintHue + " s " + pool.tintStrength + " b " + pool.tintBright);
                 });
+                if (i.hasExtra("feat_tracking") || i.hasExtra("feat_launcher")) runOnUiThread(() ->   // debug: = the Features switches
+                        setFeatures(i.getBooleanExtra("feat_launcher", Features.launcher(LauncherActivity.this)), i.getBooleanExtra("feat_tracking", Features.tracking(LauncherActivity.this)), true));
+                if (i.hasExtra("reonboard")) runOnUiThread(() -> {   // debug: show the first-run welcome page again
+                    getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("onboarded", false).commit();
+                    menu.openPage(TrackerPages.PAGE_WELCOME);
+                });
                 if (i.hasExtra("menu_page")) runOnUiThread(() -> { if (!menu.shown()) menu.show(); menu.openPage(i.getIntExtra("menu_page", 0)); });
                 if (i.hasExtra("menu_scroll")) runOnUiThread(() -> {   // debug: set (>= 0) or just report the gear menu's scroll
                     int y = i.getIntExtra("menu_scroll", -1);

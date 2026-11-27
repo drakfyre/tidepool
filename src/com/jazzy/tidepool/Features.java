@@ -21,7 +21,20 @@ final class Features {
 
     static boolean launcher(Context c) { return ui(c).getBoolean("feat_launcher", true); }
     static boolean tracking(Context c) { return ui(c).getBoolean("feat_tracking", false); }
-    static boolean onboarded(Context c) { return ui(c).getBoolean("onboarded", false); }
+    static boolean onboarded(Context c) {
+        if (ui(c).getBoolean("onboarded", false)) return true;
+        // Jazzy: only FRESH installs see the welcome page. Updated from an older build (install and update
+        // times differ) = silently launcher-only, as before; tracking can be turned on in the gear menu.
+        try {
+            android.content.pm.PackageInfo pi = c.getPackageManager().getPackageInfo(c.getPackageName(), 0);
+            if (pi.firstInstallTime != pi.lastUpdateTime) {
+                ui(c).edit().putBoolean("onboarded", true).putBoolean("feat_launcher", true).putBoolean("feat_tracking", false).commit();
+                Log.i(LauncherActivity.TAG, "FEATURES upgrade from an older build: launcher only, no welcome page");
+                return true;
+            }
+        } catch (Exception ignored) { }
+        return false;
+    }
 
     /** Sets both (keeps at least one on; returns a note if it had to switch one on, else null). */
     static String set(Context c, boolean launcher, boolean tracking, boolean fromLauncherSwitch) {

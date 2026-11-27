@@ -25,7 +25,7 @@ class SettingsMenu {
     final FrameLayout scrim;
     LinearLayout card;
     TextView volLabel;
-    final TrackerPages tp = new TrackerPages(this);
+    final TrackerPages tp;   // (created in the constructor, after act is set)
 
     /** Live numbers on the tracker's Today page, once a second while it's open. */
     final Runnable trackerTick = new Runnable() {
@@ -37,6 +37,7 @@ class SettingsMenu {
 
     SettingsMenu(LauncherActivity act, FrameLayout root) {
         this.act = act;
+        tp = new TrackerPages(this);
         scrim = new FrameLayout(act);
         scrim.setBackgroundColor(0x55000814);
         scrim.setVisibility(View.GONE);
