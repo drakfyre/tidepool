@@ -317,7 +317,7 @@ public class Pool implements GLSurfaceView.Renderer {
         "#version 300 es\nprecision highp float; precision highp int;\n" +
         "in vec2 vWin; in vec2 vN; out vec4 o;\n" +
         "uniform sampler2D uBlur; uniform float uHasCam, uSceneDepth, uTime, uTint, uAmp, uGlow, uAqua, uFloorY;\n" +
-        "uniform vec3 uTintMul, uTintAdd, uSeaMul, uSeaAdd; uniform float uBright;\n" +
+        "uniform vec3 uTintMul, uTintAdd, uSeaMul, uSeaAdd, uGlowCol; uniform float uBright;\n" +
         "uniform vec3 uWinO, uWinR, uWinU, uWinN, uEye, uEyeW, uEyeAvg, uCamHead, uLensT; uniform mat3 uHeadInv, uLensR; uniform vec4 uIntr;\n" +
         "uniform float uRefr, uWaterBlur, uBevel; uniform vec2 uHalf, uSeaRot;\n" +
         NOISE_FN + HM_FN +
@@ -404,7 +404,7 @@ public class Pool implements GLSurfaceView.Renderer {
         "  { vec2 eg = uHalf - abs(vWin); float dg = min(eg.x, eg.y);\n" +
         "    float band = step(dg, uBevel), edge = exp(-abs(dg - uBevel)/0.0022), halo = step(uBevel, dg)*exp(-(dg - uBevel)/0.011);\n" +
         "    float sh = 0.8 + 0.2*sin(uTime*1.4 - (vWin.x*1.3 + vWin.y)*9.);\n" +
-        "    col += uGlow * vec3(0.35, 0.92, 1.0) * (band*0.16 + edge*0.42 + halo*0.2 + band*smoothstep(uBevel*0.6, 0., dg)*0.18) * sh; }\n" +
+        "    col += uGlow * uGlowCol * (band*0.16 + edge*0.42 + halo*0.2 + band*smoothstep(uBevel*0.6, 0., dg)*0.18) * sh; }\n" +
         "  o = vec4(col, 1.); }\n";
 
     /** Water on a tile that just came out of the pool (uv space: y runs DOWN the face). T = seconds since it
@@ -1520,6 +1520,16 @@ public class Pool implements GLSurfaceView.Renderer {
         GLES30.glUniform3f(U(p, "uSeaMul"), smul[0], smul[1], smul[2]);
         GLES30.glUniform3f(U(p, "uSeaAdd"), sadd[0], sadd[1], sadd[2]);
         GLES30.glUniform1f(U(p, "uBright"), tintBright);
+        float[] g = glowRgb(tintHue, tintStrength);
+        GLES30.glUniform3f(U(p, "uGlowCol"), g[0], g[1], g[2]);
+    }
+
+    /** Bevel glow colour from the tint: hue follows it, saturation follows strength (0 = white glow).
+     *  At the defaults this is exactly the original cyan (0.35, 0.92, 1.0): hue 187.4, saturation 0.65. */
+    static float[] glowRgb(float hue, float strength) {
+        float h = hue + (187.38f - DEF_TINT_HUE), s = Math.max(0, Math.min(1, 0.65f * strength));
+        int c = android.graphics.Color.HSVToColor(new float[]{((h % 360) + 360) % 360, s, 1f});
+        return new float[]{((c >> 16) & 255) / 255f, ((c >> 8) & 255) / 255f, (c & 255) / 255f};
     }
 
     // ---------------------------------------------------------------- spatial sound
