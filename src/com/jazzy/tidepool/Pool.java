@@ -82,6 +82,11 @@ public class Pool implements GLSurfaceView.Renderer {
     float[] prevZ = new float[0];
     float[] wetT0 = new float[0];   // when each tile last came up out of the water (beads run off it)
     int[] tRow = new int[0];
+    /** Per tile: position along the drum (in row pitches; rows can be taller than 1) and size factor
+     *  (a wide tile alone in its row grows to fill the row's width; Jazzy 2026-11-27). */
+    float[] tPos = new float[0], tScale = new float[0];
+    float[] rowPos = new float[0];
+    String lastGrowSig = "";   // centre of each row along the drum, same units as scroll
     float[] tX = new float[0];
     float[] visHalf = new float[256];   // picking: half-width of each visible tile (local units)   // last frame's z per tile, to catch it crossing the surface
     float launchT0 = 0;
@@ -1032,28 +1037,57 @@ public class Pool implements GLSurfaceView.Renderer {
         size = pitch * SIZE_K;
         pop = size * 0.2f;
         drumR = Math.max(H * 0.8f, pitch * 2.5f);
-        // flow: wide tiles take two columns; each row is centred
-        if (tRow.length != n) { tRow = new int[n]; tX = new float[n]; }
+        // flow: wide tiles take two columns; each row is centred. A wide tile left ALONE in its row
+        // grows (keeping its shape) to span the whole row, and that row gets taller on the drum.
+        if (tRow.length != n) { tRow = new int[n]; tX = new float[n]; tPos = new float[n]; tScale = new float[n]; }
+        // full row width with the usual gaps, over a wide tile's width (= pitch + size); capped so it fits the panel
+        float big = Math.max(1, Math.min(((cols - 1) * pitch + size) / (pitch + size), (H - 2 * margin) * 0.85f / size));
+        java.util.ArrayList<Float> rp = new java.util.ArrayList<>();
         int row = 0, used = 0, rowStart = 0;
+        float pos = 0, prevHalf = 0;
         for (int i = 0; i <= n; i++) {
             int u = i < n ? (apps.list.get(i).wide && cols >= 2 ? 2 : 1) : 0;
             if (i == n || used + u > cols) {          // close the row: centre it
-                float off = -used / 2f;
-                float acc = 0;
-                for (int k = rowStart; k < i; k++) {
-                    int uk = apps.list.get(k).wide && cols >= 2 ? 2 : 1;
-                    tX[k] = (off + acc + uk / 2f) * pitch; tRow[k] = row; acc += uk;
+                if (i > rowStart) {
+                    boolean alone = i - rowStart == 1 && apps.list.get(rowStart).wide && cols > 2;
+                    float f = alone ? big : 1;
+                    float half = (1 + (f - 1) * SIZE_K) / 2;   // row height in pitches: tile grows, gap stays
+                    pos += row == 0 ? 0 : prevHalf + half;
+                    prevHalf = half;
+                    rp.add(pos);
+                    float off = -used / 2f;
+                    float acc = 0;
+                    for (int k = rowStart; k < i; k++) {
+                        int uk = apps.list.get(k).wide && cols >= 2 ? 2 : 1;
+                        tX[k] = alone ? 0 : (off + acc + uk / 2f) * pitch; tRow[k] = row; acc += uk;
+                        tPos[k] = pos; tScale[k] = f;
+                    }
                 }
                 if (i == n) break;
                 row++; used = 0; rowStart = i;
             }
             used += u;
         }
-        rows = n == 0 ? 0 : row + 1;
+        rows = rp.size();
+        if (n > 0) {   // log when the set of grown (lone wide) tiles changes
+            StringBuilder sig = new StringBuilder();
+            for (int k = 0; k < n; k++) if (tScale[k] > 1) sig.append(' ').append(apps.list.get(k).label).append(" x").append(String.format("%.2f", tScale[k])).append(" @").append(String.format("%.2f", tPos[k]));
+            String g = cols + "c" + sig;
+            if (!g.equals(lastGrowSig)) { lastGrowSig = g; Log.i(TAG, "LAYOUT cols " + cols + " rows " + rp.size() + " grown:" + (sig.length() == 0 ? " none" : sig)); }
+        }
+        rowPos = new float[rows];
+        for (int r = 0; r < rows; r++) rowPos[r] = rp.get(r);
         float vh = Math.max(0, (H / 2 - margin - size / 2) / pitch);
         lo = 0;                                           // top row can come all the way to the centre
-        hi = Math.max(0, rows - 1);                       // ...and so can the bottom row
-        if (!scrollInit && n > 0) { scroll = Math.min(vh, (rows - 1) / 2f); scrollInit = true; }
+        hi = rows == 0 ? 0 : rowPos[rows - 1];            // ...and so can the bottom row
+        if (!scrollInit && n > 0) { scroll = Math.min(vh, hi / 2f); scrollInit = true; }
+    }
+
+    /** The row centre nearest to scroll position p (rows can have different heights). */
+    float nearestRow(float p) {
+        float best = Math.round(p), bd = Float.MAX_VALUE;
+        for (float r : rowPos) { float d = Math.abs(r - p); if (d < bd) { bd = d; best = r; } }
+        return best;
     }
 
     void animate(float dt) {
@@ -1065,7 +1099,7 @@ public class Pool implements GLSurfaceView.Renderer {
                 scroll += (tgt - scroll) * (1 - (float) Math.exp(-dt * 10));
                 vel *= (float) Math.exp(-dt * 8);
             } else if (Math.abs(vel) < 1.2f) {                // settle on a row
-                float tgt = Math.max(lo, Math.min(hi, Math.round(scroll)));
+                float tgt = Math.max(lo, Math.min(hi, nearestRow(scroll)));
                 scroll += (tgt - scroll) * (1 - (float) Math.exp(-dt * 7));
                 vel *= (float) Math.exp(-dt * 6);
             }
@@ -1186,14 +1220,15 @@ public class Pool implements GLSurfaceView.Renderer {
         for (int i = 0; i < n; i++) {
             if (i >= tRow.length) break;
             int row = tRow[i];
-            float th = (scroll - row) * dth;
-            if (Math.abs(th) > maxTh) { if (recordVis) prevZ[i] = Float.NaN; continue; }
+            float th = (scroll - tPos[i]) * dth;
+            float grow = tScale[i];
+            if (Math.abs(th) > maxTh + (grow - 1) * size * 0.5f / drumR) { if (recordVis) prevZ[i] = Float.NaN; continue; }
             float x = tX[i];
             boolean wide = apps.list.get(i).wide;
             float y = drumR * (float) Math.sin(th);
             float z = pop - drumR * (1 - (float) Math.cos(th));
             // entrance: rise out of the water, staggered from the centre outwards
-            float delay = 0.05f * Math.abs(row - scroll) + 0.035f * Math.abs(x / pitch);
+            float delay = 0.05f * Math.abs(tPos[i] - scroll) + 0.035f * Math.abs(x / pitch);
             float r = Math.max(0, Math.min(1, (t - riseT0 - delay) / 0.7f));
             float e = r >= 1 ? 1 : 1 + 2.2f * (float) Math.pow(r - 1, 3) + 1.2f * (float) Math.pow(r - 1, 2);   // ease-out-back
             z -= (1 - e) * 0.11f;
@@ -1207,7 +1242,7 @@ public class Pool implements GLSurfaceView.Renderer {
                 else z += size * 0.22f - (float) Math.pow((u - 0.22f) / 0.78f, 1.6) * (0.12f + size * 0.22f);   // ...and dive
                 if (launchHold) z = -0.2f;
             }
-            float sc = size * (1 + hoverAmt[i] * 0.06f);
+            float sc = size * grow * (1 + hoverAmt[i] * 0.06f);
             float[] m = new float[16];
             Matrix.setIdentityM(m, 0);
             Matrix.translateM(m, 0, x, y, z);
@@ -1221,7 +1256,7 @@ public class Pool implements GLSurfaceView.Renderer {
                     int key = row * 2 + (z < 0 ? 1 : 0);
                     float[] c = cross.get(key);
                     float sp = Math.abs(z - pz) / Math.max(1e-3f, curDt);
-                    float hw = wide ? (pitch + size) / 2 - size / 2 : 0;   // extra reach of a wide tile
+                    float hw = wide ? size * (Apps.WIDE_ASPECT * grow - 1) / 2 : 0;   // extra reach of a wide tile
                     if (c == null) cross.put(key, new float[]{x - hw, x + hw, y, z, sp, i == launching ? 1 : 0});
                     else { c[0] = Math.min(c[0], x - hw); c[1] = Math.max(c[1], x + hw); c[4] = Math.max(c[4], sp); }
                 }
