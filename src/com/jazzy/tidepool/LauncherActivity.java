@@ -526,11 +526,24 @@ public class LauncherActivity extends Activity {
                     pool.widthM = fw; pool.lastW = fw;
                     log("FAKE window width " + fw + " -> realW " + pool.realW + " pitch " + pool.pitch);
                 }
+                if (i.hasExtra("wheel_x")) runOnUiThread(() -> {   // debug: a real mouse-wheel event at (x, y) px through the window
+                    MotionEvent.PointerProperties[] pp = {new MotionEvent.PointerProperties()};
+                    pp[0].id = 0; pp[0].toolType = MotionEvent.TOOL_TYPE_MOUSE;
+                    MotionEvent.PointerCoords[] pc = {new MotionEvent.PointerCoords()};
+                    pc[0].x = i.getFloatExtra("wheel_x", 0); pc[0].y = i.getFloatExtra("wheel_y", 0);
+                    pc[0].setAxisValue(MotionEvent.AXIS_VSCROLL, i.getFloatExtra("wheel_v", -1));
+                    long now = android.os.SystemClock.uptimeMillis();
+                    MotionEvent ev = MotionEvent.obtain(now, now, MotionEvent.ACTION_SCROLL, 1, pp, pc, 0, 0, 1, 1, 0, 0,
+                            android.view.InputDevice.SOURCE_MOUSE, 0);
+                    boolean used = getWindow().getDecorView().dispatchGenericMotionEvent(ev);
+                    ev.recycle();
+                    log("WHEEL at " + pc[0].x + "," + pc[0].y + " used=" + used);
+                });
                 if (i.hasExtra("menu_page")) runOnUiThread(() -> { if (!menu.shown()) menu.show(); menu.openPage(i.getIntExtra("menu_page", 0)); });
                 if (i.hasExtra("menu_scroll")) runOnUiThread(() -> {   // debug: set (>= 0) or just report the gear menu's scroll
                     int y = i.getIntExtra("menu_scroll", -1);
                     if (menu.scroll != null && y >= 0) menu.scroll.scrollTo(0, y);
-                    gl.postDelayed(() -> log("MENU scrollY " + (menu.scroll != null ? menu.scroll.getScrollY() : -1) + " shown " + menu.shown()), 200);
+                    gl.postDelayed(() -> log("MENU scrollY " + (menu.scroll != null ? menu.scroll.getScrollY() : -1) + " shown " + menu.shown() + String.format(" tiles scroll %.2f", pool.scroll)), 200);
                 });
                 if (i.hasExtra("spaceprobe")) new Thread(LauncherActivity.this::spaceProbe).start();
                 if (i.hasExtra("skip")) pool.skip = i.getIntExtra("skip", 0);

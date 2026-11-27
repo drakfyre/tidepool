@@ -87,7 +87,14 @@ class SettingsMenu {
         final int keepY = shown() && scroll != null && shownPage == page ? scroll.getScrollY() : 0;
         shownPage = page;
         scrim.removeAllViews();
-        ScrollView sv = new ScrollView(act);
+        ScrollView sv = new ScrollView(act) {
+            // the mouse wheel over the card belongs to the card, even at the end of the list
+            // (otherwise Android passes it on to the tiles underneath and they start spinning)
+            @Override public boolean dispatchGenericMotionEvent(android.view.MotionEvent e) {
+                boolean used = super.dispatchGenericMotionEvent(e);
+                return used || e.getActionMasked() == android.view.MotionEvent.ACTION_SCROLL;
+            }
+        };
         scroll = sv;
         if (keepY > 0) sv.post(() -> sv.scrollTo(0, keepY));
         card = new LinearLayout(act);
