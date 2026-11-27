@@ -514,6 +514,7 @@ public class LauncherActivity extends Activity {
                 if (i.hasExtra("rawinfo")) log("RAWSPACE " + rawSpace.info());
                 if (i.hasExtra("update_url")) Updater.prefs(LauncherActivity.this).edit().putString("url_override", i.getStringExtra("update_url")).apply();
                 if (i.hasExtra("update_check")) checkForUpdate();
+                if (i.hasExtra("service")) runOnUiThread(() -> setServiceEnabled(i.getBooleanExtra("service", true)));
                 if (i.hasExtra("menu_scroll")) runOnUiThread(() -> {   // debug: set (>= 0) or just report the gear menu's scroll
                     int y = i.getIntExtra("menu_scroll", -1);
                     if (menu.scroll != null && y >= 0) menu.scroll.scrollTo(0, y);
@@ -614,6 +615,25 @@ public class LauncherActivity extends Activity {
 
     /** The panel is open (resumed): after a self-update, UpdateReceiver reopens it. */
     static volatile boolean panelOpen;
+
+    /** With the background service off, the open panel does the automatic update checks itself:
+     *  10 s after opening if the last check is over 6 h old, then every 6 h while it stays open. */
+    final Runnable panelUpdateTick = new Runnable() {
+        public void run() {
+            if (!resumed) return;
+            if (!TidepoolService.enabled(LauncherActivity.this) && Updater.auto(LauncherActivity.this)
+                    && System.currentTimeMillis() - Updater.prefs(LauncherActivity.this).getLong("checked_ms", 0) > Updater.PERIOD_MS)
+                checkForUpdate();
+            gl.postDelayed(this, 10 * 60_000L);   // look again every 10 min (the 6 h test above decides)
+        }
+    };
+
+    /** Gear menu switch: the background service on/off, effective right away (off = off entirely). */
+    void setServiceEnabled(boolean on) {
+        getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("boot_bg", on).commit();
+        if (on) TidepoolService.start(this); else TidepoolService.stop(this);
+        log("SERVICE " + (on ? "on" : "off"));
+    }
 
     void checkForUpdate() {
         Updater.checkAsync(this, () -> Updater.prefs(this).edit().putBoolean("reopen", panelOpen).commit());
@@ -758,7 +778,9 @@ public class LauncherActivity extends Activity {
         resumed = true;
         panelOpen = true;
         Updater.listener = () -> runOnUiThread(() -> { if (menu != null && menu.shown()) menu.show(); });
-        TidepoolService.start(this);  // resident notification; re-posted if it was swiped away
+        TidepoolService.start(this);  // resident notification (if the service is on); re-posted if it was swiped away
+        gl.removeCallbacks(panelUpdateTick);
+        gl.postDelayed(panelUpdateTick, 10_000);
         gl.onResume();
         HeadTracker.start(this);     // no-op if running; revives a lost session
         startPosePoll();
@@ -776,6 +798,7 @@ public class LauncherActivity extends Activity {
         resumed = false;
         panelOpen = false;
         Updater.listener = null;
+        gl.removeCallbacks(panelUpdateTick);
         poseRunning = false;
         stopPtWatch();
         // a resident launcher must let go of the passthrough camera and the tracker for the app it opened

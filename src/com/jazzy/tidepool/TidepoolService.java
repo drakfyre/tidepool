@@ -23,7 +23,18 @@ public class TidepoolService extends Service {
     static final String CHANNEL = "resident";
     static final int ID = 1;
 
+    /** The background service setting (gear menu; prefs ui boot_bg, default on). Off = off entirely:
+     *  no service at boot, on panel open or after updates (the panel then does the update checks). */
+    static boolean enabled(Context c) {
+        return c.getSharedPreferences("ui", Context.MODE_PRIVATE).getBoolean("boot_bg", true);
+    }
+
+    static void stop(Context c) {
+        c.stopService(new Intent(c, TidepoolService.class));   // also removes its notification
+    }
+
     static void start(Context c) {
+        if (!enabled(c)) return;
         try {
             c.startForegroundService(new Intent(c, TidepoolService.class));
         } catch (Throwable t) {
@@ -72,6 +83,12 @@ public class TidepoolService extends Service {
                 .setShowWhen(false)
                 .setOnlyAlertOnce(true)
                 .build();
+    }
+
+    @Override public void onDestroy() {   // turned off: its update timer lives on the main looper, so cancel it
+        main.removeCallbacks(updateTick);
+        updatesScheduled = false;
+        super.onDestroy();
     }
 
     @Override public IBinder onBind(Intent i) { return null; }

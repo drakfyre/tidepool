@@ -50,8 +50,11 @@ app-op, Android asks you to tap to confirm instead.
   (`[color:passthrough] ... Running:1` = passthrough; no permission needed, not affected by our own Camera2
   use; SurfaceFlinger's ovrState says the same but needs DUMP), once a second while resumed, 2 readings to switch.
 - Starts with the headset (BootReceiver), set in gear menu > On headset startup: **Start Tidepool service in background
-  (Open in Notifications)** (default on: the resident notification + update checks) and **Start Tidepool app** (default
-  off, greyed out while the service is off; needs the overlay app-op).
+  (Open in Notifications)** (default on: the resident notification + update checks). **Off means off entirely**: no service at boot, when the
+  panel opens or after an update; switching it off stops it at once, and the open panel then does the update checks
+  itself (10 s after opening if the last check is over 6 h old, then every 6 h while open). **Start Tidepool app**
+  (default off, greyed out and ignored while the service is off; needs the overlay app-op).
+  Debug: `--ez service true|false` = the same switch.
   Test without rebooting: `am broadcast -f 0x20 -a com.jazzy.tidepool.TEST_BOOT -p com.jazzy.tidepool`.
 - **Resident notification** (0.4): TidepoolService, a tiny foreground service (like CalHUD's tracker), keeps an
   ongoing "Tidepool - Tap to open your launcher" notification (+ "Open Tidepool" action) in the Quest notification

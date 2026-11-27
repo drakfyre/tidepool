@@ -25,7 +25,7 @@ public class BootReceiver extends BroadcastReceiver {
         android.content.SharedPreferences ui = app.getSharedPreferences("ui", Context.MODE_PRIVATE);
         boolean bg = ui.getBoolean("boot_bg", true), panel = bg && ui.getBoolean("boot_panel", false);   // app needs the service on
         note(app, "BOOT " + intent.getAction() + " background=" + bg + " panel=" + panel + " canDrawOverlays=" + overlay);
-        if (bg) TidepoolService.start(app);   // the "tap to open Tidepool" notification
+        TidepoolService.start(app);   // (does nothing if the service is turned off)   // the "tap to open Tidepool" notification
         if (!panel) { pr.finish(); return; }
         // give the Horizon shell a few seconds to come up first (goAsync allows ~10 s)
         new Handler(Looper.getMainLooper()).postDelayed(() -> {
