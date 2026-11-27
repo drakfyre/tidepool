@@ -150,6 +150,17 @@ class SettingsMenu {
         int dw = ui().getInt("def_w", 0), dh = ui().getInt("def_h", 0);
         card.addView(text(dw > 0 ? "Opens at " + dw + " × " + dh + " (saved)" : "Opens at the standard size", 12, 0xb0f4e8ff));
 
+        // updates
+        section("Updates");
+        choice("Auto-update from GitHub", new String[]{"On", "Off"}, Updater.auto(act) ? 0 : 1,
+                i -> ui().edit().putBoolean("autoupdate", i == 0).apply());
+        Flow ur = flow();
+        TextView check = chip("Check now", false);
+        check.setOnClickListener(v -> act.checkForUpdate());
+        ur.addView(check);
+        card.addView(ur);
+        card.addView(text(Updater.describe(act), 12, 0xb0f4e8ff));
+
         TextView ver = text("Tidepool " + act.versionName(), 11, 0x80f4e8ff);
         ver.setPadding(0, dp(10), 0, 0);
         card.addView(ver);

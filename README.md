@@ -1,9 +1,30 @@
 # Tidepool
 
-A stereo launcher panel for Quest 3 (Fathom), built on Stereo Window's tech: the panel is real
-side-by-side stereo with head tracking, the glass is moving water over the refracted passthrough
-camera with a crystal bevel, a galaxy floats behind it, and every installed app (2D LAUNCHER + Quest
-VR category, plus "Library (classic)") is a crystal tile on a rolodex drum floating out of the water.
+A stereo launcher panel for Meta Quest 3: the panel is real side-by-side stereo with head tracking, the
+glass is moving water over the refracted passthrough camera with a crystal bevel, a galaxy floats behind
+it, and every installed app (2D apps and Quest VR games, plus "Library (classic)") is a crystal tile on a
+rolodex drum floating out of the water. Out of passthrough, the room behind the glass becomes open sea.
+
+How it pulls this off from an ordinary 2D panel: **[HORIZON-OS.md](HORIZON-OS.md)**, the Horizon OS tricks
+it uses (stereo panels, hidden OpenXR head tracking, the RAW window space, hidden-API access and more).
+
+## Install
+1. Download `tidepool-<version>.apk` from [Releases](../../releases/latest) and sideload it (SideQuest, or
+   `adb install tidepool-<version>.apk`).
+2. Grant what it needs (adb, once):
+
+       adb shell pm grant com.jazzy.tidepool android.permission.CAMERA
+       adb shell pm grant com.jazzy.tidepool horizonos.permission.HEADSET_CAMERA
+       adb shell pm grant com.jazzy.tidepool android.permission.POST_NOTIFICATIONS
+       adb shell appops set com.jazzy.tidepool SYSTEM_ALERT_WINDOW allow         # start at boot
+       adb shell appops set com.jazzy.tidepool REQUEST_INSTALL_PACKAGES allow    # silent self-updates
+       adb shell appops set com.jazzy.tidepool MANAGE_EXTERNAL_STORAGE allow     # optional: art cache in /sdcard/Tidepool
+
+3. Open it once from the app library (Unknown Sources).
+
+**Updates:** Tidepool keeps itself up to date from this repo's latest release (90 s after it starts, then
+every 6 hours; gear menu > Updates: Auto-update On/Off, Check now). Without the `REQUEST_INSTALL_PACKAGES`
+app-op, Android asks you to tap to confirm instead.
 
 - Point: the tile under the pointer lifts and glows, ripples the water, and tints the galaxy.
 - Tap: the tile hops, dives into the water with a splash, galaxy flares, app launches.
@@ -18,7 +39,7 @@ VR category, plus "Library (classic)") is a crystal tile on a rolodex drum float
   square art from the OculusDB store mirror (720x720). Both are cached FOREVER in /sdcard/Tidepool/art/<pkg>/
   (every version kept as kind-date-sha8.ext, newest wins; rechecked daily, misses weekly). Needs
   `appops set com.jazzy.tidepool MANAGE_EXTERNAL_STORAGE allow`, else it caches in the app's files/art.
-- **The sea** (0.3): when Fathom is NOT in passthrough, the room behind the water becomes open sea: sun
+- **The sea** (0.3): when the headset is NOT in passthrough, the room behind the water becomes open sea: sun
   shafts, a sandy floor with caustics, rising bubble streams, and fish (clownfish, yellow + blue tangs,
   sparkly pink "Jazzy fish", glassfish schools, a big grouper far back) swimming in real 3D behind the glass.
   The panel is a window, not a tank: fish swim in and out past its edges. Tapping the water or a tile
@@ -78,11 +99,20 @@ VR category, plus "Library (classic)") is a crystal tile on a rolodex drum float
   event while on, nothing when off), then compare the FLING line.
 
 ## Build + install (no Gradle)
-    ./build.sh
+Needs Termux-style tools: aapt2, javac, d8, clang, zipalign, apksigner, plus the Khronos OpenXR loader AAR
+(`XR_LOADER_AAR`, see build.sh) and an `android.jar` (API 34).
+
+    ./build.sh                                  # VERSION_CODE=N VERSION_NAME=x override the manifest
     ./tools-adb.sh install -r tidepool.apk
     ./tools-adb.sh shell 'pm grant com.jazzy.tidepool android.permission.CAMERA; pm grant com.jazzy.tidepool horizonos.permission.HEADSET_CAMERA; appops set com.jazzy.tidepool SYSTEM_ALERT_WINDOW allow; pm grant com.jazzy.tidepool android.permission.POST_NOTIFICATIONS'
 
-Keep the local debug.keystore (gitignored): a new key means install -r fails on signature mismatch.
+Keep the local debug.keystore (gitignored, back it up!): a new key means install -r fails on signature
+mismatch, and released builds must be signed with it or installed copies refuse the update.
+
+**Releasing:** bump `android:versionCode` (never reuse one) + `versionName` in AndroidManifest.xml, commit, then
+`./publish.sh` (builds, refuses a version code that isn't newer than the latest release, uploads
+`tidepool-<ver>.apk` + `tidepool.json` to a GitHub release). Test releases: `TAG=test PRERELEASE=1 ./publish.sh`
+and point a headset at its json with `--es update_url URL --ez update_check true`.
 The app must be opened once after install (stopped apps get no boot broadcast).
 `HeadTracker` keeps Stereo Window's Java package so the native JNI names in headtrack.c bind unchanged.
 

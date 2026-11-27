@@ -31,10 +31,24 @@ public class TidepoolService extends Service {
         }
     }
 
+    final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+    boolean updatesScheduled;
+
+    /** Update check 90 s after the service starts, then every 6 hours (Updater.java), if auto-update is on. */
+    final Runnable updateTick = new Runnable() {
+        public void run() {
+            if (Updater.auto(TidepoolService.this))
+                Updater.checkAsync(TidepoolService.this, () -> Updater.prefs(TidepoolService.this).edit()
+                        .putBoolean("reopen", LauncherActivity.panelOpen).commit());
+            main.postDelayed(this, Updater.PERIOD_MS);
+        }
+    };
+
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         Notification n = build();   // re-posting also brings it back if it was swiped away
         if (Build.VERSION.SDK_INT >= 34) startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
         else startForeground(ID, n);
+        if (!updatesScheduled) { updatesScheduled = true; main.postDelayed(updateTick, 90_000); }
         return START_STICKY;
     }
 

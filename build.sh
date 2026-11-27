@@ -4,7 +4,12 @@ set -euo pipefail
 cd "$(dirname "$0")"
 ANDROID_JAR=${ANDROID_JAR:-$HOME/android-sdk/platforms/android-34/android.jar}
 rm -rf build && mkdir -p build/classes build/dex
-aapt2 link -I "$ANDROID_JAR" --manifest AndroidManifest.xml -A assets -o build/unsigned.apk
+# VERSION_CODE / VERSION_NAME override the manifest (e.g. an older-numbered build to test self-updates)
+VER=()
+[ -n "${VERSION_CODE:-}" ] && VER+=(--version-code "$VERSION_CODE")
+[ -n "${VERSION_NAME:-}" ] && VER+=(--version-name "$VERSION_NAME")
+[ ${#VER[@]} -gt 0 ] && VER+=(--replace-version)
+aapt2 link -I "$ANDROID_JAR" --manifest AndroidManifest.xml -A assets "${VER[@]}" -o build/unsigned.apk
 javac -source 8 -target 8 -Xlint:-options -cp "$ANDROID_JAR" -d build/classes $(find src -name '*.java')
 d8 --lib "$ANDROID_JAR" --min-api 29 --output build/dex $(find build/classes -name '*.class')
 (cd build/dex && zip -q ../unsigned.apk classes.dex)

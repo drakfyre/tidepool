@@ -512,6 +512,8 @@ public class LauncherActivity extends Activity {
                 if (i.hasExtra("evlog")) evLog = i.getBooleanExtra("evlog", false);
                 if (i.hasExtra("rawfix")) { rawFix = i.getBooleanExtra("rawfix", true); log("RAWSPACE fix " + (rawFix ? "on" : "off") + " " + rawSpace.info()); }
                 if (i.hasExtra("rawinfo")) log("RAWSPACE " + rawSpace.info());
+                if (i.hasExtra("update_url")) Updater.prefs(LauncherActivity.this).edit().putString("url_override", i.getStringExtra("update_url")).apply();
+                if (i.hasExtra("update_check")) checkForUpdate();
                 if (i.hasExtra("spaceprobe")) new Thread(LauncherActivity.this::spaceProbe).start();
                 if (i.hasExtra("skip")) pool.skip = i.getIntExtra("skip", 0);
                 if (i.hasExtra("wet")) pool.wetFx = i.getBooleanExtra("wet", true);
@@ -604,6 +606,13 @@ public class LauncherActivity extends Activity {
     java.lang.reflect.Method mInfo, mPose, mPos, mOri, mBounds, mW, mH;
     final java.lang.reflect.Method[] mXyzw = new java.lang.reflect.Method[4], mPxyz = new java.lang.reflect.Method[3];
     boolean posePollOk = true, poseRunning = false;
+
+    /** The panel is open (resumed): after a self-update, UpdateReceiver reopens it. */
+    static volatile boolean panelOpen;
+
+    void checkForUpdate() {
+        Updater.checkAsync(this, () -> Updater.prefs(this).edit().putBoolean("reopen", panelOpen).commit());
+    }
 
     // ---------------------------------------------------------------- RAW (window) space vs XR head space
     final RawSpace rawSpace = new RawSpace();
@@ -742,6 +751,8 @@ public class LauncherActivity extends Activity {
     protected void onResume() {
         super.onResume();
         resumed = true;
+        panelOpen = true;
+        Updater.listener = () -> runOnUiThread(() -> { if (menu != null && menu.shown()) menu.show(); });
         TidepoolService.start(this);  // resident notification; re-posted if it was swiped away
         gl.onResume();
         HeadTracker.start(this);     // no-op if running; revives a lost session
@@ -758,6 +769,8 @@ public class LauncherActivity extends Activity {
     @Override
     protected void onPause() {
         resumed = false;
+        panelOpen = false;
+        Updater.listener = null;
         poseRunning = false;
         stopPtWatch();
         // a resident launcher must let go of the passthrough camera and the tracker for the app it opened
