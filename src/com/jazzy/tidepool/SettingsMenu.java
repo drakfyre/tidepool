@@ -157,11 +157,13 @@ class SettingsMenu {
         card.addView(text(dw > 0 ? "Opens at " + dw + " × " + dh + " (saved)" : "Opens at the standard size", 12, 0xb0f4e8ff));
 
         // boot
-        section("Start with the headset");
-        choice("In the background (notification + updates)", new String[]{"On", "Off"}, ui().getBoolean("boot_bg", true) ? 0 : 1,
+        section("On headset startup");
+        boolean bootBg = ui().getBoolean("boot_bg", true);
+        choice("Start Tidepool service in background (Open in Notifications)", new String[]{"On", "Off"}, bootBg ? 0 : 1,
                 i -> ui().edit().putBoolean("boot_bg", i == 0).apply());
-        choice("Open the panel", new String[]{"On", "Off"}, ui().getBoolean("boot_panel", false) ? 0 : 1,
-                i -> ui().edit().putBoolean("boot_panel", i == 0).apply());
+        // the app only starts at boot together with the service: greyed out while the service is off
+        choice("Start Tidepool app", new String[]{"On", "Off"}, ui().getBoolean("boot_panel", false) ? 0 : 1,
+                i -> ui().edit().putBoolean("boot_panel", i == 0).apply(), bootBg);
 
         // updates
         section("Updates");
@@ -187,15 +189,21 @@ class SettingsMenu {
     }
 
     /** A label + a row of segmented chips (wraps onto two lines when narrow). */
-    void choice(String label, String[] names, int sel, Pick pick) {
-        card.addView(text(label, 12, 0xc0f4e8ff));
+    void choice(String label, String[] names, int sel, Pick pick) { choice(label, names, sel, pick, true); }
+
+    /** enabled = false: shown greyed out and not tappable. */
+    void choice(String label, String[] names, int sel, Pick pick, boolean enabled) {
+        TextView l = text(label, 12, 0xc0f4e8ff);
+        card.addView(l);
         Flow f = flow();
         for (int i = 0; i < names.length; i++) {
             final int k = i;
             TextView c = chip(names[i], i == sel);
-            c.setOnClickListener(v -> { pick.pick(k); show(); });
+            if (enabled) c.setOnClickListener(v -> { pick.pick(k); show(); });
+            else c.setClickable(false);
             f.addView(c);
         }
+        if (!enabled) { l.setAlpha(0.4f); f.setAlpha(0.4f); }
         card.addView(f);
     }
 

@@ -49,8 +49,9 @@ app-op, Android asks you to tap to confirm instead.
   Top-left button: Auto -> Room -> Sea (prefs ui.bg). Auto reads `dumpsys MrSystemService`
   (`[color:passthrough] ... Running:1` = passthrough; no permission needed, not affected by our own Camera2
   use; SurfaceFlinger's ovrState says the same but needs DUMP), once a second while resumed, 2 readings to switch.
-- Starts with the headset (BootReceiver), set in gear menu > Start with the headset: **in the background** (default
-  on: just the resident notification + update checks) and **open the panel** (default off; needs the overlay app-op).
+- Starts with the headset (BootReceiver), set in gear menu > On headset startup: **Start Tidepool service in background
+  (Open in Notifications)** (default on: the resident notification + update checks) and **Start Tidepool app** (default
+  off, greyed out while the service is off; needs the overlay app-op).
   Test without rebooting: `am broadcast -f 0x20 -a com.jazzy.tidepool.TEST_BOOT -p com.jazzy.tidepool`.
 - **Resident notification** (0.4): TidepoolService, a tiny foreground service (like CalHUD's tracker), keeps an
   ongoing "Tidepool - Tap to open your launcher" notification (+ "Open Tidepool" action) in the Quest notification
