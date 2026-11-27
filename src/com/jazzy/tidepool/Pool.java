@@ -824,8 +824,10 @@ public class Pool implements GLSurfaceView.Renderer {
 
     void press(float fx, float fy) {
         pressed = launching >= 0 ? -1 : pick(fx, fy);
-        if (pressed < 0) {   // tap the open water: ripple, and the fish nearby dart away
-            ripple(fx, fy, 1f);
+        if (pressed < 0) {   // tap the open water: a big slow ripple + a plop, and the fish nearby dart away
+            // (Jazzy: lower frequency, higher amplitude) scale 1.7 = 1.7x the wavelength
+            rippleSpan((fx - 0.5f) * lastW, (0.5f - fy) * lastH, 0, tapStrength, tapScale);
+            if (act != null && act.sounds != null) act.sounds.plop(fx, 1f);
             aquarium.startle((fx - 0.5f) * lastW, (0.5f - fy) * lastH, 1f);
         }
     }
@@ -1018,7 +1020,8 @@ public class Pool implements GLSurfaceView.Renderer {
             if (u > 0.22f && !splashed) {                      // it hits the water
                 splashed = true;
                 float[] c = tileCentre(launching);
-                if (c != null) { rippleM(c[0], c[1], 1.6f); rippleM(c[0] + 0.004f, c[1] - 0.003f, 0.9f); aquarium.startle(c[0], c[1], 1.5f); }
+                if (c != null) { rippleM(c[0], c[1], 1.6f); rippleM(c[0] + 0.004f, c[1] - 0.003f, 0.9f); aquarium.startle(c[0], c[1], 1.5f);
+                    if (act != null && act.sounds != null) act.sounds.dive(c[0] / Math.max(0.1f, lastW) + 0.5f); }
                 flare = 1;
             }
             if (u >= 1 && !launchFired && apps != null) {
@@ -1355,6 +1358,7 @@ public class Pool implements GLSurfaceView.Renderer {
     }
 
     volatile float waterTint = 1f;
+    volatile float tapStrength = 2.0f, tapScale = 1.7f;   // ripple from touching the water (tune: --ef tap_amp F --ef tap_scale F)
     volatile float chrome = 1f;   // trophy chrome on the tiles (tune: --ef chrome F, 0 = off)
     volatile float camAmp = 0.5f, bevelGlow = 1f;   // tune: --ef amp F --ef glow F   // Caribbean tint strength (tune: --ef tint F)
 
