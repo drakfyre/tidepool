@@ -20,7 +20,7 @@ VR category, plus "Library (classic)") is a crystal tile on a rolodex drum float
   sparkly pink "Jazzy fish", glassfish schools, a big grouper far back) swimming in real 3D behind the glass.
   The panel is a window, not a tank: fish swim in and out past its edges. Tapping the water or a tile
   splashing down startles the fish nearby. Fish are refracted by the moving water (vertex shader, same
-  slope rule as the backdrop; --ef fish_refr F, default 0.075) and stir the galaxy as they swim through it
+  slope rule as the backdrop; --ef fish_refr F, default 0.065; far fish see a smoothed slope) and stir the galaxy as they swim through it
   (a continuous bow wave around each fish in it + a trail that eases back; overlapping influences averaged, so no pulsing). Room <-> sea crossfades in 1.2 s; the camera is released in sea mode.
   Top-left button: Auto -> Room -> Sea (prefs ui.bg). Auto reads `dumpsys MrSystemService`
   (`[color:passthrough] ... Running:1` = passthrough; no permission needed, not affected by our own Camera2
@@ -47,5 +47,13 @@ The app must be opened once after install (stopped apps get no boot broadcast).
       --ei bg 0|1|2 (auto/room/sea)  --ei fake_pt 0|1 (pretend passthrough off/on; -2 = real)
     am broadcast -a com.jazzy.tidepool.TEST_BOOT -p com.jazzy.tidepool   # boot path, from the background
     ./tools-shot.sh [TUNE extras]   # app's own GL frame -> shot.png / shot-left.png
-FPS + sea state go to logcat every 5 s (`logcat -s Tidepool:I | grep FPS`); taps log STARTLE counts.
+FPS + sea state + real CPU ms + GPU ms per pass (timer queries; water, fish, galaxy, tiles, parts, heightmap, camera)
+go to logcat every 5 s (`logcat -s Tidepool:I | grep FPS`); taps log STARTLE counts. `./tools-bench.sh` installs,
+opens and logs sea + room timings. `--ei skip N` hides passes for A/B (1 water, 2 fish, 4 galaxy, 8 tiles, 16 parts).
+
+## Performance notes (0.5)
+The water height is rendered ONCE per frame into a ~1 mm/texel R16F texture (HM_FS, unit 2, mipmapped for the fish);
+the water pane, tiles and fish read it with hm() instead of evaluating wh() (it used to run 4x per pixel per eye).
+Fish mesh is indexed (~3100 corners -> ~650 vertices) and drawn nearest first; tile caustics only where submerged;
+uniform locations cached (Pool.U). Fathom GPU ms/frame: sea 8.9 -> 3.2, room 5.1 -> 1.7 (sea 57 -> 72 FPS).
 Logs persist in files/log.txt; app list in files/apps.txt (`run-as com.jazzy.tidepool cat files/...`).

@@ -57,7 +57,7 @@ public class Aquarium {
     final float[] wake = new float[WAKES * 4], wakeD = new float[WAKES * 4];
     int wakeNext = 0;
     static final float GAL_X = 0, GAL_Y = 0, GAL_Z = -0.42f, GAL_R = 0.33f;
-    volatile float refr = 0.075f;   // how much the water bends the fish (same as the sea backdrop); tune --ef fish_refr F
+    volatile float refr = 0.065f;   // how much the water bends the fish (same as the sea backdrop); tune --ef fish_refr F
     final Random rnd = new Random();
     int prog;
     Pool.Mesh mesh;
@@ -65,7 +65,7 @@ public class Aquarium {
 
     void init() {
         prog = Pool.program(FISH_VS, FISH_FS);
-        mesh = new Pool.Mesh(fishMesh(), 8);
+        mesh = Pool.Mesh.indexed(fishMesh(), 8);
         if (fish.isEmpty()) {
             int[] counts = {0, 3, 2, 2, 2, 1};
             for (int k = 1; k < counts.length; k++) for (int i = 0; i < counts[k]; i++) fish.add(newFish(k, true));
@@ -172,7 +172,9 @@ public class Aquarium {
                         wakeNext++;
                     }
                 } else f.wx = 1e9f;
-                while (!f.trail.isEmpty() && t - f.trail.get(0)[3] > 3) f.trail.remove(0);
+                int old = 0;
+                while (old < f.trail.size() && t - f.trail.get(old)[3] > 3) old++;
+                if (old > 0) f.trail.subList(0, old).clear();
             }
         }
         // pack the trails grouped by fish (the shader handles one fish at a time: no per-fish arrays on the GPU)
@@ -186,7 +188,8 @@ public class Aquarium {
                 System.arraycopy(p, 0, wake, n * 4, 4); System.arraycopy(p, 4, wakeD, n * 4, 4); n++;
             }
             liveD[f.id * 4 + 3] = start + n * 128f;       // this fish's trail range [start, end)
-            liveN = Math.max(liveN, f.id + 1);
+            boolean active = n > start || liveD[f.id * 4] != 0 || liveD[f.id * 4 + 1] != 0 || liveD[f.id * 4 + 2] != 0;
+            if (active) liveN = Math.max(liveN, f.id + 1);   // no fish in the galaxy -> the star shader skips the loop
         }
     }
 
@@ -208,29 +211,33 @@ public class Aquarium {
     }
 
     final float[] model = new float[16], mvp = new float[16];
+    final ArrayList<Fish> order = new ArrayList<>();
+    static final java.util.Comparator<Fish> NEAR_FIRST = (a, b) -> Float.compare(b.z, a.z);
 
     void draw(float[] vp, float ex, float ey, float ez, float t, float aqua, float seaC, float seaS, float W, float H, float bevel) {
         if (aqua <= 0.01f) return;
         GLES30.glUseProgram(prog);
-        int uModel = GLES30.glGetUniformLocation(prog, "uModel");
-        int uShape = GLES30.glGetUniformLocation(prog, "uShape"), uPhase = GLES30.glGetUniformLocation(prog, "uPhase");
-        int uKind = GLES30.glGetUniformLocation(prog, "uKind"), uC1 = GLES30.glGetUniformLocation(prog, "uC1");
-        int uC2 = GLES30.glGetUniformLocation(prog, "uC2"), uFin = GLES30.glGetUniformLocation(prog, "uFin");
-        int uSeed = GLES30.glGetUniformLocation(prog, "uSeed");
-        GLES30.glUniform3f(GLES30.glGetUniformLocation(prog, "uEye"), ex, ey, ez);
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(prog, "uTime"), t);
-        GLES30.glUniform2f(GLES30.glGetUniformLocation(prog, "uSeaRot"), seaC, seaS);
-        GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(prog, "uVP"), 1, false, vp, 0);
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(prog, "uFishRefr"), refr);
-        if (pool != null) pool.uploadRipples(prog);
-        GLES30.glUniform3f(GLES30.glGetUniformLocation(prog, "uFrame"), W / 2, H / 2, bevel);
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(prog, "uAlpha"), Math.min(1, aqua));
+        int uModel = Pool.U(prog, "uModel");
+        int uShape = Pool.U(prog, "uShape"), uPhase = Pool.U(prog, "uPhase");
+        int uKind = Pool.U(prog, "uKind"), uC1 = Pool.U(prog, "uC1");
+        int uC2 = Pool.U(prog, "uC2"), uFin = Pool.U(prog, "uFin");
+        int uSeed = Pool.U(prog, "uSeed");
+        GLES30.glUniform3f(Pool.U(prog, "uEye"), ex, ey, ez);
+        GLES30.glUniform1f(Pool.U(prog, "uTime"), t);
+        GLES30.glUniform2f(Pool.U(prog, "uSeaRot"), seaC, seaS);
+        GLES30.glUniformMatrix4fv(Pool.U(prog, "uVP"), 1, false, vp, 0);
+        GLES30.glUniform1f(Pool.U(prog, "uFishRefr"), refr);
+        if (pool != null) pool.bindHm(prog);
+        GLES30.glUniform3f(Pool.U(prog, "uFrame"), W / 2, H / 2, bevel);
+        GLES30.glUniform1f(Pool.U(prog, "uAlpha"), Math.min(1, aqua));
         GLES30.glEnable(GLES30.GL_DEPTH_TEST);
         GLES30.glDepthMask(true);
         boolean blend = aqua < 0.999f;
         if (blend) { GLES30.glEnable(GLES30.GL_BLEND); GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA); }
-        for (Fish f : fish) {
-            if (f.len == 0) continue;
+        order.clear();
+        for (Fish f : fish) if (f.len > 0) order.add(f);
+        java.util.Collections.sort(order, NEAR_FIRST);
+        for (Fish f : order) {
             float hw = halfW(f.z) + f.len;
             if (Math.abs(f.x) > hw + 0.05f) continue;   // off the window entirely
             float[] k = KIND[f.kind];
@@ -332,7 +339,7 @@ public class Aquarium {
         "#version 300 es\n" +
         "layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNrm; layout(location=2) in vec2 aUV;\n" +
         "uniform mat4 uVP, uModel; uniform vec3 uShape, uEye; uniform float uPhase, uKind, uTime, uFishRefr;\n" +
-        Pool.WATER_FN +
+        "uniform highp sampler2D uHm; uniform vec2 uHmK;\n" +
         "out vec3 vW, vN, vL; out vec2 vUV;\n" +
         "void main(){ vec3 p = aPos;\n" +
         "  bool fin = aUV.y > 1.5;\n" +
@@ -346,12 +353,18 @@ public class Aquarium {
         "  if (fin && p.x > -0.15) p.z += sin(uPhase*1.7 + p.x*9.)*0.015*(uShape.z - 0.5);\n" +   // fins flutter
         "  vec4 w = uModel*vec4(p, 1.); vW = w.xyz; vN = mat3(uModel)*aNrm; vUV = aUV;\n" +
         // seen through the moving water: the eye ray crosses the surface at g, the surface slope there bends
-        // it (same rule as the sea backdrop: ray + slope*uRefr), so the fish appears shifted by -slope*refr*depth
+        // it (same rule as the sea backdrop: ray + slope*uRefr), so the fish appears shifted by -slope*refr*depth.
+        // (This used to be multiplied again by (eye+depth)/eye: ~1.2x for near fish but ~4x for the big grouper
+        // 2-3 m back, which is why it looked double-distorted.) Far fish also see a SMOOTHED slope: their two
+        // eye rays cross the glass centimetres apart, so fine ripples would bend each eye's image differently
+        // (a double image) and alias between the big fish's vertices.
         "  vec3 wp = w.xyz; float s = max(-wp.z, 0.);\n" +
         "  vec2 g = (uEye + (wp - uEye)*(uEye.z/(uEye.z - wp.z))).xy;\n" +
-        "  const float e = 0.0015;\n" +
-        "  vec2 sl = vec2(wh(g+vec2(e,0.)) - wh(g-vec2(e,0.)), wh(g+vec2(0.,e)) - wh(g-vec2(0.,e))) / (2.*e);\n" +
-        "  wp.xy -= sl * uFishRefr * s * (uEye.z + s)/uEye.z;\n" +
+        "  float e = 0.0015 + 0.004*s, lod = log2(e/0.001);\n" +
+        "  vec2 tc = g*uHmK + 0.5, de = vec2(e*uHmK.x, 0.), dn = vec2(0., e*uHmK.y);\n" +
+        "  vec2 sl = vec2(textureLod(uHm, tc+de, lod).r - textureLod(uHm, tc-de, lod).r,\n" +
+        "                 textureLod(uHm, tc+dn, lod).r - textureLod(uHm, tc-dn, lod).r) * 0.001 / (2.*e);\n" +
+        "  wp.xy -= sl * uFishRefr * s;\n" +
         "  vW = wp; gl_Position = uVP*vec4(wp, 1.); }\n";
 
     /** Background sea colour toward a direction (window space): shared by the water pane and the fish fog. */

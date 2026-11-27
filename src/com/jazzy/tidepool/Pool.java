@@ -46,7 +46,11 @@ public class Pool implements GLSurfaceView.Renderer {
 
     // ---------------------------------------------------------------- GL state
     int w = 1, h = 1, bw = 1, bh = 1;
-    int ptProg, oesProg, frostProg, tileProg, partProg, partVao, partVbo;
+    int ptProg, oesProg, frostProg, tileProg, partProg, partVao, partVbo, hmProg;
+    int hmFbo, hmTex, hmW = 0, hmH = 0;
+    float hmHalfX = 0.45f, hmHalfY = 0.3f;
+    volatile int skip = 0;   // debug: bit mask of passes NOT drawn (1 water, 2 fish, 4 galaxy, 8 tiles, 16 parts); --ei skip N
+    double cpuMs = 0; int cpuN = 0;
     CamFeed cam;
     int oesTex, clearFbo, clearTex;
     static final int CLEAR_RES = 1024;
@@ -94,6 +98,7 @@ public class Pool implements GLSurfaceView.Renderer {
 
     // ---------------------------------------------------------------- the sea (not in passthrough)
     final Aquarium aquarium = new Aquarium();
+    final GpuTimer gpu = new GpuTimer();
     volatile float aquaTarget = 0;   // 1 = sea behind the glass, 0 = the room (passthrough camera)
     float aqua = 0, aquaWait = 0;    // crossfade 0..1; time spent waiting for a fresh camera frame
     float streamT = 2, streamLeft = 0, streamEmit = 0, sx, sy, sz;   // rising bubble streams
@@ -194,9 +199,9 @@ public class Pool implements GLSurfaceView.Renderer {
         }
         pbuf.flip();
         GLES30.glUseProgram(partProg);
-        GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(partProg, "uVP"), 1, false, vp, 0);
-        GLES30.glUniform3f(GLES30.glGetUniformLocation(partProg, "uEye"), ex, ey, ez);
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(partProg, "uSize"), 0.0026f * bh * ez / H);
+        GLES30.glUniformMatrix4fv(U(partProg, "uVP"), 1, false, vp, 0);
+        GLES30.glUniform3f(U(partProg, "uEye"), ex, ey, ez);
+        GLES30.glUniform1f(U(partProg, "uSize"), 0.0026f * bh * ez / H);
         GLES30.glBindVertexArray(partVao);
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, partVbo);
         GLES30.glBufferSubData(GLES30.GL_ARRAY_BUFFER, 0, pn * 24, pbuf);
@@ -218,12 +223,13 @@ public class Pool implements GLSurfaceView.Renderer {
     /** Water height (metres) on the glass: wave trains + drifting noise + ripples (points or
      *  horizontal spans). Shared by the water pane and the tiles (wavy, refracting waterline).
      *  Needs uTime declared first. Ripple: uRip = x, y, start time, half-length; uRipP = strength, scale. */
-    static final String WATER_FN =
+    static final String NOISE_FN =
         "float h1(vec2 p){ uvec2 q = uvec2(ivec2(p) + 32768); uint h = q.x*1597334677u ^ q.y*3812015801u;\n" +
         "  h ^= h >> 16; h *= 2246822519u; h ^= h >> 13; h *= 3266489917u; h ^= h >> 16; return float(h) * (1./4294967296.); }\n" +
         "float vn(vec2 p){ vec2 i=floor(p), f=fract(p); vec2 u=f*f*f*(f*(f*6.-15.)+10.);\n" +
         "  return mix(mix(h1(i),h1(i+vec2(1,0)),u.x), mix(h1(i+vec2(0,1)),h1(i+vec2(1,1)),u.x), u.y); }\n" +
-        "const mat2 RA = mat2(0.80,0.60,-0.60,0.80), RB = mat2(0.28,-0.96,0.96,0.28);\n" +
+        "const mat2 RA = mat2(0.80,0.60,-0.60,0.80), RB = mat2(0.28,-0.96,0.96,0.28);\n";
+    static final String WATER_FN = NOISE_FN +
         "uniform vec4 uRip[16]; uniform vec2 uRipP[16];\n" +
         "float wh(vec2 q){ float T = uTime;\n" +
         "  float h = 0.75*(0.0006*sin(dot(q, vec2(0.94,0.34))*90. - T*2.1)\n" +
@@ -237,6 +243,16 @@ public class Pool implements GLSurfaceView.Renderer {
         "    if (abs(x) > 3.*sg) continue;\n" +
         "    h += 0.0019 * uRipP[i].x * exp(-x*x/(sg*sg)) * exp(-a*0.45/sc) / (1. + r*5.) * sin(x*170./sc); }\n" +
         "  return h; }\n";
+    /** The water height, computed ONCE per frame into a texture (window space, mm) by HM_FS; every
+     *  other shader reads it with hm() instead of evaluating wh() (it used to run 4x per pixel per eye). */
+    static final String HM_FN =
+        "uniform highp sampler2D uHm; uniform vec2 uHmK;\n" +
+        "float hm(vec2 q){ return textureLod(uHm, q*uHmK + 0.5, 0.).r*0.001; }\n";
+    static final String HM_FS =
+        "#version 300 es\nprecision highp float; precision highp int;\n" +
+        "in vec2 vUV; out vec4 o; uniform float uTime; uniform vec2 uHmHalf;\n" +
+        WATER_FN +
+        "void main(){ o = vec4(wh((vUV*2. - 1.)*uHmHalf)*1000., 0., 0., 1.); }\n";
 
     static final String PT_VS =
         "#version 300 es\n" +
@@ -292,7 +308,7 @@ public class Pool implements GLSurfaceView.Renderer {
         "uniform sampler2D uBlur; uniform float uHasCam, uSceneDepth, uTime, uTint, uAmp, uGlow, uAqua, uFloorY;\n" +
         "uniform vec3 uWinO, uWinR, uWinU, uWinN, uEye, uEyeW, uEyeAvg, uCamHead, uLensT; uniform mat3 uHeadInv, uLensR; uniform vec4 uIntr;\n" +
         "uniform float uRefr, uWaterBlur, uBevel; uniform vec2 uHalf, uSeaRot;\n" +
-        WATER_FN +
+        NOISE_FN + HM_FN +
         "float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233)))*43758.5453); }\n" +
         "vec3 blurAt(vec2 uv, float lod, vec2 fc){\n" +
         "  float r = exp2(lod) * 0.9 / 1024.; float a0 = hash(fc)*6.2832; vec3 c = textureLod(uBlur, uv, lod).rgb;\n" +
@@ -326,7 +342,7 @@ public class Pool implements GLSurfaceView.Renderer {
         "void main(){\n" +
         "  vec3 Pw = vec3(vWin, 0.), V0 = normalize(Pw - uEyeW);\n" +      // everything in window space
         "  const float w = 0.0015;\n" +
-        "  vec2 sl = vec2(wh(vWin+vec2(w,0.)) - wh(vWin-vec2(w,0.)), wh(vWin+vec2(0.,w)) - wh(vWin-vec2(0.,w))) / (2.*w);\n" +
+        "  vec2 sl = vec2(hm(vWin+vec2(w,0.)) - hm(vWin-vec2(w,0.)), hm(vWin+vec2(0.,w)) - hm(vWin-vec2(0.,w))) / (2.*w);\n" +
         "  vec3 dw = V0 + vec3(sl*uRefr, 0.), Nw = normalize(vec3(-sl*1.5, 1.));\n" +   // the water's slope bends the ray
         "  float shin = 220., sAmt = 0.30;\n" +
         // crystal bevel: a flat cut facet (hard ridge where it meets the water) and a rounded bullnose
@@ -389,7 +405,7 @@ public class Pool implements GLSurfaceView.Renderer {
         "in vec3 vW; in vec3 vN; in vec2 vUV; in float vFront; out vec4 o;\n" +
         "uniform sampler2D uAtlas, uCam; uniform vec4 uCell; uniform vec3 uEye, uColor;\n" +
         "uniform float uTime, uHover, uHasCam, uAlpha, uRefl, uChrome;\n" +
-        WATER_FN +
+        NOISE_FN + HM_FN +
         // shiny trophy environment (N64 Mario Kart chrome): bright sky + puffy clouds, glowing pink-gold
         // horizon, warm checkered ground, a sun glint. R = reflection direction in window space.
         "vec3 envMap(vec3 R){ R = normalize(R); float y = R.y;\n" +
@@ -407,11 +423,11 @@ public class Pool implements GLSurfaceView.Renderer {
         "  return c; }\n" +
         "void main(){\n" +
         "  vec3 n = normalize(vN); vec3 V = normalize(uEye - vW);\n" +
-        "  if (uRefl > 0.5 && vW.z > 0.) discard;\n" +                 // mirror image of a submerged part
+        "  if (uRefl > 0.5 && (vW.z > 0. || vW.z < -0.035)) discard;\n" +   // reflection: above the water, or faded out                 // mirror image of a submerged part
         "  float surf = 0.; vec2 sl = vec2(0.);\n" +
         "  if (vW.z < 0.015) {\n" +                                      // near/below the surface: real water height
-        "    const float e = 0.0015; float h0 = wh(vW.xy);\n" +
-        "    sl = vec2(wh(vW.xy + vec2(e,0.)) - h0, wh(vW.xy + vec2(0.,e)) - h0) / e;\n" +
+        "    const float e = 0.0015; float h0 = hm(vW.xy);\n" +
+        "    sl = vec2(hm(vW.xy + vec2(e,0.)) - h0, hm(vW.xy + vec2(0.,e)) - h0) / e;\n" +
         "    surf = h0 * 3.5; }\n" +                                     // exaggerated so the waterline visibly waves
         "  float depth = surf - vW.z;\n" +                              // below the water surface
         "  float sub = clamp(depth/0.035, 0., 1.);\n" +
@@ -436,12 +452,14 @@ public class Pool implements GLSurfaceView.Renderer {
         "  c += uHover * (0.07 + fres*0.6) * mix(uColor, vec3(1.), 0.35);\n" +
         // underwater: bluer, darker, caustic shimmer, then gone
         // classic iterated caustic network (organic, no grid)
+        "  if (sub > 0.001 && uRefl < 0.5) {\n" +
         "  vec2 cp = mod(vW.xy*95., 6.2832) - 250.; vec2 ci = cp; float cc = 1.;\n" +
         "  for (int k = 0; k < 4; k++) { float tt = uTime*0.45*(1. - 3.5/float(k+1));\n" +
         "    ci = cp + vec2(cos(tt - ci.x) + sin(tt + ci.y), sin(tt - ci.y) + cos(tt + ci.x));\n" +
         "    cc += 1./length(vec2(cp.x/(sin(ci.x + tt)/0.005), cp.y/(cos(ci.y + tt)/0.005))); }\n" +
         "  cc = 1.17 - pow(cc/4., 1.4); float caus = clamp(pow(abs(cc), 8.), 0., 1.5);\n" +
         "  c = mix(c, c*vec3(0.45,0.78,0.9) + vec3(0.02,0.07,0.09) + caus*vec3(0.25,0.4,0.45), sub);\n" +
+        "  } else if (sub > 0.001) c = mix(c, c*vec3(0.45,0.78,0.9) + vec3(0.02,0.07,0.09), sub);\n" +
         "  float a = (1. - smoothstep(0.015, 0.085, depth)) * uAlpha;\n" +
         "  if (uRefl > 0.5) {\n" +                                       // reflection in the water: dim, blue, rippled
         "    float rd = -vW.z;\n" +
@@ -494,7 +512,37 @@ public class Pool implements GLSurfaceView.Renderer {
 
     // ---------------------------------------------------------------- meshes
     static class Mesh {
-        int vao, count;
+        int vao, count, ebo = 0;
+        /** Indexed copy of a triangle list: identical vertices shared, so the GPU's vertex cache runs the
+         *  vertex shader ~once per vertex instead of once per triangle corner (the fish's refraction is per vertex). */
+        static Mesh indexed(float[] data, int fpv) {
+            java.util.HashMap<java.util.List<Float>, Integer> seen = new java.util.HashMap<>();
+            int n = data.length / fpv;
+            float[] uniq = new float[data.length];
+            short[] idx = new short[n];
+            int u = 0;
+            for (int i = 0; i < n; i++) {
+                Float[] key = new Float[fpv];
+                for (int k = 0; k < fpv; k++) key[k] = data[i * fpv + k];
+                java.util.List<Float> kl = java.util.Arrays.asList(key);
+                Integer at = seen.get(kl);
+                if (at == null) { at = u++; seen.put(kl, at); System.arraycopy(data, i * fpv, uniq, at * fpv, fpv); }
+                idx[i] = (short) (int) at;
+            }
+            Mesh m = new Mesh(java.util.Arrays.copyOf(uniq, u * fpv), fpv);
+            int[] id = new int[1];
+            GLES30.glGenBuffers(1, id, 0);
+            m.ebo = id[0];
+            GLES30.glBindVertexArray(m.vao);
+            java.nio.ShortBuffer sb = ByteBuffer.allocateDirect(n * 2).order(ByteOrder.nativeOrder()).asShortBuffer();
+            sb.put(idx).position(0);
+            GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, m.ebo);
+            GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, n * 2, sb, GLES30.GL_STATIC_DRAW);
+            GLES30.glBindVertexArray(0);
+            m.count = n;
+            Log.i(TAG, "indexed mesh: " + n + " corners -> " + u + " vertices");
+            return m;
+        }
         Mesh(float[] data, int fpv) {
             count = data.length / fpv;
             FloatBuffer fb = ByteBuffer.allocateDirect(data.length * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
@@ -521,7 +569,11 @@ public class Pool implements GLSurfaceView.Renderer {
             }
             GLES30.glBindVertexArray(0);
         }
-        void draw() { GLES30.glBindVertexArray(vao); GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, count); }
+        void draw() {
+            GLES30.glBindVertexArray(vao);
+            if (ebo != 0) GLES30.glDrawElements(GLES30.GL_TRIANGLES, count, GLES30.GL_UNSIGNED_SHORT, 0);
+            else GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, count);
+        }
     }
 
     /**
@@ -648,7 +700,11 @@ public class Pool implements GLSurfaceView.Renderer {
     // ---------------------------------------------------------------- lifecycle
     @Override
     public void onSurfaceCreated(GL10 unused, EGLConfig cfg) {
+        gpu.init();
+        ULOC.clear();
         ptProg = program(PT_VS, PT_FS);
+        hmProg = program(QUAD_VS, HM_FS);
+        { int[] hb = new int[1]; GLES30.glGenFramebuffers(1, hb, 0); hmFbo = hb[0]; GLES30.glGenTextures(1, hb, 0); hmTex = hb[0]; hmW = hmH = 0; }
         { int[] mv = new int[1]; GLES30.glGetIntegerv(GLES30.GL_MAX_VERTEX_UNIFORM_VECTORS, mv, 0); Log.i(TAG, "GL max vertex uniform vectors " + mv[0]); }
         oesProg = program(QUAD_VS, OES_FS);
         frostProg = program(FROST_VS, FROST_FS);
@@ -797,9 +853,11 @@ public class Pool implements GLSurfaceView.Renderer {
         fpsN++;
         if (ns - fpsT0 > 5_000_000_000L) {   // frame rate, to logcat (tag Tidepool) every 5 s
             fps = fpsN * 1e9f / (ns - fpsT0); fpsN = 0; fpsT0 = ns;
-            Log.i(TAG, String.format("FPS %.1f sea %.2f fish %d wakes %d", fps, aqua, aquarium.fish.size(), aquarium.wakeNext));
+            Log.i(TAG, String.format("FPS %.1f sea %.2f fish %d wakes %d buf %dx%d cpu %.2f ms | %s", fps, aqua, aquarium.fish.size(), aquarium.wakeNext, bw, bh, cpuMs / Math.max(1, cpuN), gpu.report()));
+            cpuMs = 0; cpuN = 0;
         }
         t = (SystemClock.uptimeMillis() - start) / 1000f;
+        gpu.frame();
         takeApps();
         int[] q = new int[1];
         android.opengl.EGLDisplay dpy = EGL14.eglGetCurrentDisplay();
@@ -807,7 +865,10 @@ public class Pool implements GLSurfaceView.Renderer {
         if (EGL14.eglQuerySurface(dpy, sur, EGL14.EGL_WIDTH, q, 0)) bw = q[0];
         if (EGL14.eglQuerySurface(dpy, sur, EGL14.EGL_HEIGHT, q, 0)) bh = q[0];
 
+        gpu.begin(6);
         updateCamera();
+        gpu.end();
+        long ns0 = System.nanoTime();   // (the wait for a free window buffer happens before here: not CPU work)
         float[][] eyes = trackedEyes();
         if (eyes == null) eyes = new float[][]{{-ipd / 2, 0, dist}, {ipd / 2, 0, dist}};
         for (int k = 0; k < 3; k++) ce[k] = (eyes[0][k] + eyes[1][k]) / 2;
@@ -815,17 +876,72 @@ public class Pool implements GLSurfaceView.Renderer {
         lastW = widthM; lastH = widthM * bh / eyeW;
         layout(lastW, lastH);
         animate(dt);
+        gpu.begin(5);
+        drawHeightmap(lastW, lastH);
+        gpu.end();
 
+        long ns1 = System.nanoTime();
         GLES30.glViewport(0, 0, bw, bh);
         GLES30.glClearColor(0, 0, 0, 1);
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT | GLES30.GL_DEPTH_BUFFER_BIT);
         GLES30.glDisable(GLES30.GL_CULL_FACE);
+        long ns2 = System.nanoTime();   // the first draw to the window waits for a free buffer (vsync): not counted
         for (int eye = 0; eye < 2; eye++) {
             GLES30.glViewport(eye * (bw / 2), 0, bw / 2, bh);
             float[] e = eyes[eye];
             drawEye(e[0], e[1], e[2], lastW, lastH, eye == 0);
         }
         if (shot) { shot = false; saveShot(); }
+        cpuMs += (ns1 - ns0 + System.nanoTime() - ns2) / 1e6; cpuN++;
+    }
+
+    /** The water height over the whole panel (+ a margin), ~1 mm per texel, once per frame -> hmTex (R16F, mm). */
+    void drawHeightmap(float W, float H) {
+        float mx = W / 2 + 0.01f, my = H / 2 + 0.01f;
+        int tw = Math.min(1024, Math.round(mx * 2 / 0.001f)), th = Math.min(1024, Math.round(my * 2 / 0.001f));
+        if (Math.abs(tw - hmW) > 8 || Math.abs(th - hmH) > 8 || hmW == 0) {
+            hmW = tw; hmH = th;
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, hmTex);
+            GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_R16F, hmW, hmH, 0, GLES30.GL_RED, GLES30.GL_HALF_FLOAT, null);
+            GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D);
+            texParams(GLES30.GL_LINEAR_MIPMAP_LINEAR);   // mips: far fish read a smoothed slope
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, hmFbo);
+            GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, hmTex, 0);
+            int st = GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER);
+            Log.i(TAG, "heightmap " + hmW + "x" + hmH + (st == GLES30.GL_FRAMEBUFFER_COMPLETE ? " ok" : " INCOMPLETE 0x" + Integer.toHexString(st)));
+        }
+        // keep the texel grid fixed while the panel size is the same (texel = extent / size)
+        hmHalfX = mx; hmHalfY = my;
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, hmFbo);
+        GLES30.glViewport(0, 0, hmW, hmH);
+        GLES30.glDisable(GLES30.GL_DEPTH_TEST);
+        GLES30.glDisable(GLES30.GL_BLEND);
+        GLES30.glUseProgram(hmProg);
+        GLES30.glUniform1f(U(hmProg, "uTime"), t);
+        GLES30.glUniform2f(U(hmProg, "uHmHalf"), mx, my);
+        uploadRipples(hmProg);
+        quad.draw();
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0);
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE2);   // unit 2 = the heightmap, for everyone, all frame
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, hmTex);
+        if (aqua > 0.01f) GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D);   // only the fish use the mips
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0);
+    }
+
+    /** Point a program at the heightmap (unit 2). */
+    void bindHm(int p) {
+        GLES30.glUniform1i(U(p, "uHm"), 2);
+        GLES30.glUniform2f(U(p, "uHmK"), 0.5f / hmHalfX, 0.5f / hmHalfY);
+    }
+
+    /** Cached uniform locations (glGetUniformLocation is a JNI + driver string lookup; this ran ~100x a frame). */
+    static final java.util.HashMap<Integer, java.util.HashMap<String, Integer>> ULOC = new java.util.HashMap<>();
+    static int U(int prog, String name) {
+        java.util.HashMap<String, Integer> m = ULOC.get(prog);
+        if (m == null) { m = new java.util.HashMap<>(); ULOC.put(prog, m); }
+        Integer l = m.get(name);
+        if (l == null) { l = GLES30.glGetUniformLocation(prog, name); m.put(name, l); }
+        return l;
     }
 
     /** Grid + drum geometry from the panel size (tiles scale with the window so they always fit). */
@@ -961,15 +1077,23 @@ public class Pool implements GLSurfaceView.Renderer {
         Matrix.setIdentityM(view, 0);
         Matrix.translateM(view, 0, -ex, -ey, -ez);
         Matrix.multiplyMM(vp, 0, proj, 0, view, 0);
-        drawWater(W, H, ex, ey, ez);
-        aquarium.draw(vp, ex, ey, ez, t, aqua, seaC, seaS, W, H, 0.02f);
-        drawGalaxy(ex, ey, ez, H);
-        drawTiles(ex, ey, ez, W, H, recordVis);
-        drawParticles(ex, ey, ez, H);
+        int sk = skip;
+        if (recordVis) gpu.begin(0);
+        if ((sk & 1) == 0) drawWater(W, H, ex, ey, ez);
+        if (recordVis) gpu.begin(1);
+        if ((sk & 2) == 0) aquarium.draw(vp, ex, ey, ez, t, aqua, seaC, seaS, W, H, 0.02f);
+        if (recordVis) gpu.begin(2);
+        if ((sk & 4) == 0) drawGalaxy(ex, ey, ez, H);
+        if (recordVis) gpu.begin(3);
+        drawTiles(ex, ey, ez, W, H, recordVis, (sk & 8) == 0);
+        if (recordVis) gpu.begin(4);
+        if ((sk & 16) == 0) drawParticles(ex, ey, ez, H);
+        gpu.end();
     }
 
     // ---------------------------------------------------------------- tiles
-    void drawTiles(float ex, float ey, float ez, float W, float H, boolean recordVis) {
+    static final java.util.Comparator<float[]> BY_Z = (a, b) -> Float.compare(a[1], b[1]);
+    void drawTiles(float ex, float ey, float ez, float W, float H, boolean recordVis, boolean really) {
         if (apps == null || atlas.length == 0) { if (recordVis) visN = 0; return; }
         int n = apps.list.size();
         float dth = pitch / drumR;
@@ -1045,18 +1169,19 @@ public class Pool implements GLSurfaceView.Renderer {
                 }
             }
         }
-        java.util.Collections.sort(draws, (a, b) -> Float.compare(a[1], b[1]));
+        if (!really) return;
+        java.util.Collections.sort(draws, BY_Z);
         GLES30.glUseProgram(tileProg);
-        int uMVP = GLES30.glGetUniformLocation(tileProg, "uMVP"), uModel = GLES30.glGetUniformLocation(tileProg, "uModel");
-        int uCell = GLES30.glGetUniformLocation(tileProg, "uCell"), uColor = GLES30.glGetUniformLocation(tileProg, "uColor");
-        int uHover = GLES30.glGetUniformLocation(tileProg, "uHover");
-        GLES30.glUniform3f(GLES30.glGetUniformLocation(tileProg, "uEye"), ex, ey, ez);
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(tileProg, "uTime"), t);
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(tileProg, "uAlpha"), 1);
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(tileProg, "uChrome"), chrome);
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(tileProg, "uHasCam"), camValid && aqua < 0.5f ? 1 : 0);
-        GLES30.glUniform1i(GLES30.glGetUniformLocation(tileProg, "uAtlas"), 0);
-        GLES30.glUniform1i(GLES30.glGetUniformLocation(tileProg, "uCam"), 1);
+        int uMVP = U(tileProg, "uMVP"), uModel = U(tileProg, "uModel");
+        int uCell = U(tileProg, "uCell"), uColor = U(tileProg, "uColor");
+        int uHover = U(tileProg, "uHover");
+        GLES30.glUniform3f(U(tileProg, "uEye"), ex, ey, ez);
+        GLES30.glUniform1f(U(tileProg, "uTime"), t);
+        GLES30.glUniform1f(U(tileProg, "uAlpha"), 1);
+        GLES30.glUniform1f(U(tileProg, "uChrome"), chrome);
+        GLES30.glUniform1f(U(tileProg, "uHasCam"), camValid && aqua < 0.5f ? 1 : 0);
+        GLES30.glUniform1i(U(tileProg, "uAtlas"), 0);
+        GLES30.glUniform1i(U(tileProg, "uCam"), 1);
         GLES30.glActiveTexture(GLES30.GL_TEXTURE1);
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, clearTex);
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0);
@@ -1064,8 +1189,8 @@ public class Pool implements GLSurfaceView.Renderer {
         GLES30.glDepthMask(true);
         GLES30.glEnable(GLES30.GL_BLEND);
         GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA);
-        uploadRipples(tileProg);
-        int uRefl = GLES30.glGetUniformLocation(tileProg, "uRefl");
+        bindHm(tileProg);
+        int uRefl = U(tileProg, "uRefl");
         float cs = (float) Apps.CELL / Apps.PAGE;
         // reflections first: each tile mirrored through the water plane (z -> -z), no depth writes
         GLES30.glUniform1f(uRefl, 1);
@@ -1116,20 +1241,20 @@ public class Pool implements GLSurfaceView.Renderer {
         Matrix.scaleM(model, 0, s, s, s);
         Matrix.multiplyMM(mvp, 0, vp, 0, model, 0);
         GLES30.glUseProgram(ptProg);
-        GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(ptProg, "uVP"), 1, false, vp, 0);
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(ptProg, "uTime"), t);
-        GLES30.glUniform4fv(GLES30.glGetUniformLocation(ptProg, "uWake"), Aquarium.WAKES, aquarium.wake, 0);
-        GLES30.glUniform4fv(GLES30.glGetUniformLocation(ptProg, "uWakeD"), Aquarium.WAKES, aquarium.wakeD, 0);
-        GLES30.glUniform4fv(GLES30.glGetUniformLocation(ptProg, "uLive"), Aquarium.LIVE, aquarium.live, 0);
-        GLES30.glUniform4fv(GLES30.glGetUniformLocation(ptProg, "uLiveD"), Aquarium.LIVE, aquarium.liveD, 0);
-        GLES30.glUniform1i(GLES30.glGetUniformLocation(ptProg, "uLiveN"), aqua > 0 ? aquarium.liveN : 0);
-        GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(ptProg, "uModel"), 1, false, model, 0);
-        GLES30.glUniform3f(GLES30.glGetUniformLocation(ptProg, "uEye"), ex, ey, ez);
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(ptProg, "uSize"), 0.0025f * bh * ez / H);
+        GLES30.glUniformMatrix4fv(U(ptProg, "uVP"), 1, false, vp, 0);
+        GLES30.glUniform1f(U(ptProg, "uTime"), t);
+        GLES30.glUniform4fv(U(ptProg, "uWake"), Aquarium.WAKES, aquarium.wake, 0);
+        GLES30.glUniform4fv(U(ptProg, "uWakeD"), Aquarium.WAKES, aquarium.wakeD, 0);
+        GLES30.glUniform4fv(U(ptProg, "uLive"), Aquarium.LIVE, aquarium.live, 0);
+        GLES30.glUniform4fv(U(ptProg, "uLiveD"), Aquarium.LIVE, aquarium.liveD, 0);
+        GLES30.glUniform1i(U(ptProg, "uLiveN"), aqua > 0 ? aquarium.liveN : 0);
+        GLES30.glUniformMatrix4fv(U(ptProg, "uModel"), 1, false, model, 0);
+        GLES30.glUniform3f(U(ptProg, "uEye"), ex, ey, ez);
+        GLES30.glUniform1f(U(ptProg, "uSize"), 0.0025f * bh * ez / H);
         int c = tintColor;
-        GLES30.glUniform3f(GLES30.glGetUniformLocation(ptProg, "uTint"), ((c >> 16) & 255) / 255f, ((c >> 8) & 255) / 255f, (c & 255) / 255f);
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(ptProg, "uTintAmt"), tintAmt * 0.45f);
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(ptProg, "uGain"), 0.85f + flare * 0.9f);
+        GLES30.glUniform3f(U(ptProg, "uTint"), ((c >> 16) & 255) / 255f, ((c >> 8) & 255) / 255f, (c & 255) / 255f);
+        GLES30.glUniform1f(U(ptProg, "uTintAmt"), tintAmt * 0.45f);
+        GLES30.glUniform1f(U(ptProg, "uGain"), 0.85f + flare * 0.9f);
         GLES30.glEnable(GLES30.GL_BLEND);
         GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE);
         GLES30.glEnable(GLES30.GL_DEPTH_TEST);
@@ -1161,8 +1286,8 @@ public class Pool implements GLSurfaceView.Renderer {
         GLES30.glUseProgram(oesProg);
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0);
         GLES30.glBindTexture(0x8D65, oesTex);
-        GLES30.glUniform1i(GLES30.glGetUniformLocation(oesProg, "uCam"), 0);
-        GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(oesProg, "uTexM"), 1, false, texM, 0);
+        GLES30.glUniform1i(U(oesProg, "uCam"), 0);
+        GLES30.glUniformMatrix4fv(U(oesProg, "uTexM"), 1, false, texM, 0);
         quad.draw();
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, clearTex);
         GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D);
@@ -1175,47 +1300,47 @@ public class Pool implements GLSurfaceView.Renderer {
         GLES30.glDepthMask(false);
         GLES30.glUseProgram(frostProg);
         int p = frostProg;
-        GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(p, "uVP"), 1, false, vp, 0);
-        GLES30.glUniform2f(GLES30.glGetUniformLocation(p, "uHalf"), W / 2, H / 2);
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uTime"), t);
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uAqua"), aqua);
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uFloorY"), FLOOR_Y);
-        GLES30.glUniform3f(GLES30.glGetUniformLocation(p, "uEyeW"), ex, ey, ez);
-        GLES30.glUniform3f(GLES30.glGetUniformLocation(p, "uEyeAvg"), eyeAvg[0], eyeAvg[1], eyeAvg[2]);
-        GLES30.glUniform2f(GLES30.glGetUniformLocation(p, "uSeaRot"), seaC, seaS);
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uTint"), waterTint);
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uAmp"), camAmp);
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uGlow"), bevelGlow);
+        GLES30.glUniformMatrix4fv(U(p, "uVP"), 1, false, vp, 0);
+        GLES30.glUniform2f(U(p, "uHalf"), W / 2, H / 2);
+        GLES30.glUniform1f(U(p, "uTime"), t);
+        GLES30.glUniform1f(U(p, "uAqua"), aqua);
+        GLES30.glUniform1f(U(p, "uFloorY"), FLOOR_Y);
+        GLES30.glUniform3f(U(p, "uEyeW"), ex, ey, ez);
+        GLES30.glUniform3f(U(p, "uEyeAvg"), eyeAvg[0], eyeAvg[1], eyeAvg[2]);
+        GLES30.glUniform2f(U(p, "uSeaRot"), seaC, seaS);
+        GLES30.glUniform1f(U(p, "uTint"), waterTint);
+        GLES30.glUniform1f(U(p, "uAmp"), camAmp);
+        GLES30.glUniform1f(U(p, "uGlow"), bevelGlow);
         boolean ok = camValid && haveReal && (lastFlags & 12) == 12;
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uHasCam"), ok && aqua < 1 ? 1 : 0);
+        GLES30.glUniform1f(U(p, "uHasCam"), ok && aqua < 1 ? 1 : 0);
         if (ok) {
             float[] q = {realWin[3], realWin[4], realWin[5], realWin[6]};
             float[] R = qrot(q, 0, 1, 0, 0), U = qrot(q, 0, 0, 1, 0), N = qrot(q, 0, 0, 0, 1);
             float ox = realWin[0], oy = realWin[1], oz = realWin[2];
-            GLES30.glUniform3f(GLES30.glGetUniformLocation(p, "uWinO"), ox, oy, oz);
-            GLES30.glUniform3f(GLES30.glGetUniformLocation(p, "uWinR"), R[0], R[1], R[2]);
-            GLES30.glUniform3f(GLES30.glGetUniformLocation(p, "uWinU"), U[0], U[1], U[2]);
-            GLES30.glUniform3f(GLES30.glGetUniformLocation(p, "uWinN"), N[0], N[1], N[2]);
-            GLES30.glUniform3f(GLES30.glGetUniformLocation(p, "uEye"),
+            GLES30.glUniform3f(U(p, "uWinO"), ox, oy, oz);
+            GLES30.glUniform3f(U(p, "uWinR"), R[0], R[1], R[2]);
+            GLES30.glUniform3f(U(p, "uWinU"), U[0], U[1], U[2]);
+            GLES30.glUniform3f(U(p, "uWinN"), N[0], N[1], N[2]);
+            GLES30.glUniform3f(U(p, "uEye"),
                     ox + R[0] * ex + U[0] * ey + N[0] * ez, oy + R[1] * ex + U[1] * ey + N[1] * ez,
                     oz + R[2] * ex + U[2] * ey + N[2] * ez);
             float[] ch = frostHeadValid ? frostHead : new float[]{pose[7], pose[8], pose[9], pose[10], pose[11], pose[12], pose[13]};
-            GLES30.glUniform3f(GLES30.glGetUniformLocation(p, "uCamHead"), ch[4], ch[5], ch[6]);
-            GLES30.glUniformMatrix3fv(GLES30.glGetUniformLocation(p, "uHeadInv"), 1, false, qmat(ch, 0), 0);
+            GLES30.glUniform3f(U(p, "uCamHead"), ch[4], ch[5], ch[6]);
+            GLES30.glUniformMatrix3fv(U(p, "uHeadInv"), 1, false, qmat(ch, 0), 0);
             float[] L = qmat(cam.lensQ, 0);
             float[] Lc = {L[0], L[3], L[6], L[1], L[4], L[7], L[2], L[5], L[8]};
-            GLES30.glUniformMatrix3fv(GLES30.glGetUniformLocation(p, "uLensR"), 1, false, Lc, 0);
-            GLES30.glUniform3f(GLES30.glGetUniformLocation(p, "uLensT"), cam.lensT[0], cam.lensT[1], cam.lensT[2]);
-            GLES30.glUniform4f(GLES30.glGetUniformLocation(p, "uIntr"), cam.intr[0] * CAM_ZOOM, cam.intr[1] * CAM_ZOOM, cam.intr[2], cam.intr[3]);
-            GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uSceneDepth"), 100f);
+            GLES30.glUniformMatrix3fv(U(p, "uLensR"), 1, false, Lc, 0);
+            GLES30.glUniform3f(U(p, "uLensT"), cam.lensT[0], cam.lensT[1], cam.lensT[2]);
+            GLES30.glUniform4f(U(p, "uIntr"), cam.intr[0] * CAM_ZOOM, cam.intr[1] * CAM_ZOOM, cam.intr[2], cam.intr[3]);
+            GLES30.glUniform1f(U(p, "uSceneDepth"), 100f);
             GLES30.glActiveTexture(GLES30.GL_TEXTURE0);
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, clearTex);
-            GLES30.glUniform1i(GLES30.glGetUniformLocation(p, "uBlur"), 0);
+            GLES30.glUniform1i(U(p, "uBlur"), 0);
         }
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uRefr"), 0.075f);
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uWaterBlur"), 0.5f);
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "uBevel"), 0.02f);
-        uploadRipples(p);
+        GLES30.glUniform1f(U(p, "uRefr"), 0.075f);
+        GLES30.glUniform1f(U(p, "uWaterBlur"), 0.5f);
+        GLES30.glUniform1f(U(p, "uBevel"), 0.02f);
+        bindHm(p);
         quad.draw();
         GLES30.glDepthMask(true);
         GLES30.glEnable(GLES30.GL_DEPTH_TEST);
@@ -1225,8 +1350,8 @@ public class Pool implements GLSurfaceView.Renderer {
 
     void uploadRipples(int p) {
         synchronized (rip) { System.arraycopy(rip, 0, ripU, 0, 64); System.arraycopy(ripP, 0, ripPU, 0, 32); }
-        GLES30.glUniform4fv(GLES30.glGetUniformLocation(p, "uRip"), 16, ripU, 0);
-        GLES30.glUniform2fv(GLES30.glGetUniformLocation(p, "uRipP"), 16, ripPU, 0);
+        GLES30.glUniform4fv(U(p, "uRip"), 16, ripU, 0);
+        GLES30.glUniform2fv(U(p, "uRipP"), 16, ripPU, 0);
     }
 
     volatile float waterTint = 1f;
