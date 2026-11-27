@@ -510,6 +510,8 @@ public class LauncherActivity extends Activity {
                 });
                 if (i.hasExtra("sort")) { getSharedPreferences("ui", MODE_PRIVATE).edit().putInt("sort", i.getIntExtra("sort", 0)).apply(); runOnUiThread(LauncherActivity.this::resort); }
                 if (i.hasExtra("evlog")) evLog = i.getBooleanExtra("evlog", false);
+                if (i.hasExtra("rawfix")) { rawFix = i.getBooleanExtra("rawfix", true); log("RAWSPACE fix " + (rawFix ? "on" : "off") + " " + rawSpace.info()); }
+                if (i.hasExtra("rawinfo")) log("RAWSPACE " + rawSpace.info());
                 if (i.hasExtra("spaceprobe")) new Thread(LauncherActivity.this::spaceProbe).start();
                 if (i.hasExtra("skip")) pool.skip = i.getIntExtra("skip", 0);
                 if (i.hasExtra("wet")) pool.wetFx = i.getBooleanExtra("wet", true);
@@ -542,7 +544,7 @@ public class LauncherActivity extends Activity {
             if (debug) status.setText(String.format("Tidepool  %d apps  cols %d rows %d  scroll %.2f  hovered %d\n%s  %s\n%s\n%s",
                     pool.apps == null ? 0 : pool.apps.list.size(), pool.cols, pool.rows, pool.scroll, pool.hovered,
                     pool.headInfo, pool.camTiming, (pool.cam != null ? pool.cam.info : "") + "  passthrough " + ptState
-                    + (ptErr != null ? " (" + ptErr + ")" : "") + " sea " + String.format("%.2f", pool.aqua), HeadTracker.status()));
+                    + (ptErr != null ? " (" + ptErr + ")" : "") + " sea " + String.format("%.2f", pool.aqua), HeadTracker.status() + "\n" + (rawFix ? "" : "[fix OFF] ") + rawSpace.info()));
             gl.postDelayed(this, 500);
         }
     };
@@ -568,6 +570,7 @@ public class LauncherActivity extends Activity {
     /** Debug: Horizon SpaceManager reference spaces (types 0..5) located in RAW (= the window-pose space),
      *  next to the OpenXR head pose, to find how RAW relates to OpenXR's spaces. -> log.txt */
     void spaceProbe() {
+        log("SPACEPROBE hidden-api exempt: " + HiddenApi.exempt("Lhorizonos/app/volumetricwindow/spaces/"));
         try {
             Class<?> c = Class.forName("horizonos.app.volumetricwindow.spaces.SpaceManagerClient");
             Class<?> sp = Class.forName("horizonos.app.volumetricwindow.spaces.SpaceManagerClient$Space");
@@ -601,6 +604,34 @@ public class LauncherActivity extends Activity {
     java.lang.reflect.Method mInfo, mPose, mPos, mOri, mBounds, mW, mH;
     final java.lang.reflect.Method[] mXyzw = new java.lang.reflect.Method[4], mPxyz = new java.lang.reflect.Method[3];
     boolean posePollOk = true, poseRunning = false;
+
+    // ---------------------------------------------------------------- RAW (window) space vs XR head space
+    final RawSpace rawSpace = new RawSpace();
+    volatile boolean rawFix = true;
+    android.os.Handler rawHandler;
+    boolean rawLoggedValid;
+    int rawLoggedJumps;
+    final Runnable rawTick = new Runnable() {
+        public void run() {
+            if (!resumed) return;
+            if (rawSpace.init()) {
+                rawSpace.sample();
+                if (rawSpace.valid && !rawLoggedValid) { rawLoggedValid = true; log("RAWSPACE first " + rawSpace.info()); }
+                if (rawSpace.jumps != rawLoggedJumps) { rawLoggedJumps = rawSpace.jumps; log("RAWSPACE re-anchored " + rawSpace.info()); }
+                rawHandler.postDelayed(this, 250);
+            } else if (!rawLoggedValid) { rawLoggedValid = true; log("RAWSPACE unavailable: " + rawSpace.why); }
+        }
+    };
+
+    void startRawSpace() {
+        if (rawHandler == null) {
+            android.os.HandlerThread ht = new android.os.HandlerThread("rawspace");
+            ht.start();
+            rawHandler = new android.os.Handler(ht.getLooper());
+        }
+        rawHandler.removeCallbacks(rawTick);
+        rawHandler.post(rawTick);
+    }
     int posePollTries;
 
     boolean initPosePoll() {
@@ -641,6 +672,7 @@ public class LauncherActivity extends Activity {
                 final float[] p7 = new float[7];
                 for (int k = 0; k < 3; k++) p7[k] = (Float) mPxyz[k].invoke(pos);
                 for (int k = 0; k < 4; k++) p7[3 + k] = (Float) mXyzw[k].invoke(ori);
+                if (rawFix) rawSpace.toStationary(p7);   // Horizon's RAW space -> the XR head's space
                 final float ww = (Float) mW.invoke(ext), wh = (Float) mH.invoke(ext);
                 gl.queueEvent(() -> pool.setWindow(p7, ww, wh));
             } catch (Throwable t) {
@@ -714,6 +746,7 @@ public class LauncherActivity extends Activity {
         gl.onResume();
         HeadTracker.start(this);     // no-op if running; revives a lost session
         startPosePoll();
+        startRawSpace();
         startPtWatch();
         applyBg();
         gl.queueEvent(pool::resurface);

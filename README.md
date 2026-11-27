@@ -57,8 +57,15 @@ VR category, plus "Library (classic)") is a crystal tile on a rolodex drum float
     three panels all point at one spot about 0.75 m away.
   - Debug probe: `--ez spaceprobe true` logs types 1-5 in RAW, together with the OpenXR head poses, to
     files/log.txt. Hidden-API enforcement blocks the app (NoSuchMethodException).
-  - Planned fix: derive RAW -> stationary from head-in-RAW vs the OpenXR head pose, then apply it to the eyes and
-    the camera mapping. The same fix is needed in stereo-window.
+  - **FIX:** RawSpace.java samples the head in RAW (SpaceManager reference type 1) and in XR stationary at the same
+    past moment (`HeadTracker.poseAt`) every 250 ms. That gives the transform stationary -> RAW (smoothed, snapping on
+    >15 cm / 5 deg re-anchors), and every window pose is mapped RAW -> stationary in `posePoll`.
+  - HiddenApi.java exempts only `Lhorizonos/app/volumetricwindow/spaces/`, in this process only, using the
+    Unsafe/ArtMethod method from LSPosed's AndroidHiddenApiBypass.
+  - Measured 2026-11-27 after the reboot: T = p(-0.295 -0.450 0.180), yaw 176.6 deg. Head vs panel: fix on
+    (-0.05, -0.11, 1.23) m, fix off (-0.31, 0.27, 0.17).
+  - Toggle with `--ez rawfix false|true`; `--ez rawinfo true` logs T; the debug status shows it.
+  - The same fix is still needed in stereo-window.
 - **Scroll sometimes settles on completely different tiles** (Jazzy, 2026-11-27, seen with direct hand touch, not
   reproducible on demand). Suspected cause: the fling speed was computed per rendered frame, so several touch
   events in one frame, or the finger slipping as the hand pulls away, made a huge fling. 0.9 computes it from the
