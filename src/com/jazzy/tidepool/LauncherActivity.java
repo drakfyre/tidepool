@@ -614,6 +614,14 @@ public class LauncherActivity extends Activity {
                     gl.postDelayed(() -> log("SCROLL now " + pool.scroll + " vel " + pool.vel + " dragging " + pool.dragging), 1500);
                 }
                 if (i.hasExtra("wheel")) pool.wheel(i.getFloatExtra("wheel", 1));
+                if (i.hasExtra("dump_atlas") && pool.apps != null) new Thread(() -> {   // debug: atlas pages -> files/atlas-N.png
+                    for (int k = 0; k < pool.apps.pages.size(); k++)
+                        try (java.io.FileOutputStream fo = new java.io.FileOutputStream(new java.io.File(getFilesDir(), "atlas-" + k + ".png"))) {
+                            pool.apps.pages.get(k).compress(android.graphics.Bitmap.CompressFormat.PNG, 100, fo);
+                        } catch (Exception e) { log("atlas dump: " + e); }
+                    log("ATLAS dumped " + pool.apps.pages.size());
+                }).start();
+                if (i.hasExtra("banner_wide")) { getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("banner_wide", i.getBooleanExtra("banner_wide", false)).commit(); runOnUiThread(LauncherActivity.this::reloadApps); }   // debug: odd-shaped OculusDB art -> wide tiles (fitted)
                 if (i.hasExtra("fake_q2")) getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("fake_q2", i.getBooleanExtra("fake_q2", false)).remove("q2_defaults").commit();   // debug: act like a Quest 2 (next start)
                 if (i.hasExtra("hover_x")) { pool.hoverFx = i.getFloatExtra("hover_x", -1); pool.hoverFy = i.getFloatExtra("hover_y", 0.5f); }
                 if (i.hasExtra("resurface")) pool.resurface();

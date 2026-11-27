@@ -116,7 +116,7 @@ public class Apps {
         "com.android.settings", "com.facebook.horizon", "com.meta.handseducationmodule", "com.meta.pclinkservice.server",
         "com.meta.rl.trust.service", "com.meta.surfacetypingnux", "com.oculus.assistant", "com.oculus.extrapermissions",
         "com.oculus.eyetrackingnux", "com.oculus.firsttimenux", "com.oculus.guardian", "com.oculus.guardiansetup",
-        "com.oculus.identitymanagement.service", "com.oculus.integrity", "com.oculus.metacam", "com.oculus.mrds",
+        "com.oculus.identitymanagement.service", "com.oculus.integrity", "com.oculus.mrds",   // (com.oculus.metacam = Camera: Meta hides it, Jazzy keeps it)
         "com.oculus.os.clearactivity", "com.oculus.os.qrcodereader", "com.oculus.os.voidactivity",
         "com.oculus.os.vrlockscreen", "com.oculus.os.vrusb", "com.oculus.prescriptionlens", "com.oculus.q4b.mdm",
         "com.oculus.q4bservice", "com.oculus.systempermissions", "com.oculus.systemux", "com.oculus.vralertservice",
@@ -187,6 +187,10 @@ public class Apps {
         // Store-art mode, app without Store art: fill the tile with its icon like art (Jazzy's experiment) or the classic small icon
         boolean fillIcons = ctx.getSharedPreferences("ui", Context.MODE_PRIVATE).getBoolean("icon_fill", true);
         java.io.File artRoot = ArtCache.root(ctx);
+        // OculusDB's "square" cover is sometimes another shape (STRIDE: Fates = a 1024x307 banner). By default such art
+        // is ignored (the app gets its icon, Jazzy's pick); prefs ui "banner_wide" (no menu yet) turns wide ones into
+        // wide tiles instead, fitted whole by drawArtCell.
+        boolean bannerWide = ctx.getSharedPreferences("ui", Context.MODE_PRIVATE).getBoolean("banner_wide", false);
         Canvas c = null;
         int cursor = 0;   // next free cell, over all pages
         for (int i = 0; i < a.list.size(); i++) {
@@ -198,6 +202,10 @@ public class Apps {
                     java.io.File f = ArtCache.current(artRoot, app.pkg, kind);
                     if (f == null) continue;
                     art = android.graphics.BitmapFactory.decodeFile(f.getPath());
+                    if (art != null && !shapeOk(kind, art, bannerWide)) {
+                        android.util.Log.i("Tidepool", "ART skip " + app.pkg + " " + kind + " " + art.getWidth() + "x" + art.getHeight());
+                        art = null;
+                    }
                     if (art != null) break;
                 }
             }
@@ -335,6 +343,13 @@ public class Apps {
         }
     }
 
+    /** Square art must be roughly square; wide art (or a banner, with banner_wide on) must be clearly wide. */
+    static boolean shapeOk(String kind, Bitmap art, boolean bannerWide) {
+        float a = art.getWidth() / (float) art.getHeight();
+        if (a >= 1.3f) return kind.equals("wide") || bannerWide;
+        return a >= 0.8f && a <= 1.25f;
+    }
+
     /** Full-bleed cover art card: the art fills the face (cover-cropped to the tile's shape), name on a soft shade. */
     static void drawArtCell(Canvas c, App app, Bitmap art, int x0, int y0) {
         int cw = CELL * (app.wide ? 2 : 1);
@@ -345,7 +360,23 @@ public class Apps {
         android.graphics.Rect src = new android.graphics.Rect((int) ((aw - sw) / 2), (int) ((ah - sh) / 2),
                 (int) ((aw + sw) / 2), (int) ((ah + sh) / 2));
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-        c.drawBitmap(art, src, new RectF(x0, y0, x0 + cw, y0 + CELL), p);
+        float off = (aw / ah) / faceAspect;
+        if (off > 1.2f || off < 1 / 1.2f) {
+            // art far off the tile's shape (e.g. a 3.3:1 banner on a 2.1:1 tile): cropping would cut the logo, so show
+            // it whole over a blurred, dimmed, cover-cropped copy of itself
+            Bitmap tiny = Bitmap.createScaledBitmap(Bitmap.createBitmap(art, src.left, src.top, src.width(), src.height()),
+                    Math.max(2, Math.round(12 * faceAspect)), 12, true);
+            c.drawBitmap(tiny, null, new RectF(x0, y0, x0 + cw, y0 + CELL), p);
+            p.setColor(0x59000000);
+            c.drawRect(x0, y0, x0 + cw, y0 + CELL, p);
+            p.setColor(0xff000000);
+            float dw, dh;
+            if (aw / ah > faceAspect) { dw = cw; dh = CELL * faceAspect / (aw / ah); }
+            else { dh = CELL; dw = cw * (aw / ah) / faceAspect; }
+            c.drawBitmap(art, null, new RectF(x0 + (cw - dw) / 2, y0 + (CELL - dh) / 2, x0 + (cw + dw) / 2, y0 + (CELL + dh) / 2), p);
+        } else {
+            c.drawBitmap(art, src, new RectF(x0, y0, x0 + cw, y0 + CELL), p);
+        }
         // tile tint = the art's average colour
         Bitmap s = Bitmap.createScaledBitmap(art, 8, 8, true);
         float r = 0, g = 0, b = 0;
