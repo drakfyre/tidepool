@@ -872,7 +872,7 @@ public class Pool implements GLSurfaceView.Renderer {
         if (pressed < 0) {   // tap the open water: a big slow ripple + a plop, and the fish nearby dart away
             // (Jazzy: lower frequency, higher amplitude) scale 1.7 = 1.7x the wavelength
             rippleSpan((fx - 0.5f) * lastW, (0.5f - fy) * lastH, 0, tapStrength, tapScale);
-            if (act != null && act.sounds != null) act.sounds.plop(fx, 1f);
+            if (act != null && act.sounds != null) { float[] sp = spatial((fx - 0.5f) * lastW, (0.5f - fy) * lastH, 0); act.sounds.plop(sp[0], sp[1]); }
             aquarium.startle((fx - 0.5f) * lastW, (0.5f - fy) * lastH, 1f);
         }
     }
@@ -920,6 +920,11 @@ public class Pool implements GLSurfaceView.Renderer {
         float[][] eyes = trackedEyes();
         if (eyes == null) eyes = new float[][]{{-ipd / 2, 0, dist}, {ipd / 2, 0, dist}};
         for (int k = 0; k < 3; k++) ce[k] = (eyes[0][k] + eyes[1][k]) / 2;
+        {   // the head's right axis in window space (left eye -> right eye), for spatial sound
+            float rx = eyes[1][0] - eyes[0][0], ry = eyes[1][1] - eyes[0][1], rz = eyes[1][2] - eyes[0][2];
+            float rl = (float) Math.sqrt(rx * rx + ry * ry + rz * rz);
+            if (rl > 1e-4f) { headR[0] = rx / rl; headR[1] = ry / rl; headR[2] = rz / rl; }
+        }
         float eyeW = (bw >= 2 * w - 2) ? bw / 2f : bw;
         lastW = widthM; lastH = widthM * bh / eyeW;
         layout(lastW, lastH);
@@ -1067,7 +1072,7 @@ public class Pool implements GLSurfaceView.Renderer {
                 splashed = true;
                 float[] c = tileCentre(launching);
                 if (c != null) { rippleM(c[0], c[1], 1.6f); rippleM(c[0] + 0.004f, c[1] - 0.003f, 0.9f); aquarium.startle(c[0], c[1], 1.5f);
-                    if (act != null && act.sounds != null) act.sounds.dive(c[0] / Math.max(0.1f, lastW) + 0.5f); }
+                    if (act != null && act.sounds != null) { float[] sp = spatial(c[0], c[1], 0); act.sounds.dive(sp[0], sp[1]); } }
                 flare = 1;
             }
             if (u >= 1 && !launchFired && apps != null) {
@@ -1216,7 +1221,7 @@ public class Pool implements GLSurfaceView.Renderer {
                 rippleSpan(cx, c[2], half, Math.max(0.45f, Math.min(1.5f, c[4] * 18)), 0.8f);
                 int per = c[5] > 0 ? 18 : 5;   // the launched tile gets a big burst
                 if (c[5] == 0 && act != null && act.sounds != null)   // (the launched tile has its own dive sound)
-                    act.sounds.row(down, cx / Math.max(0.1f, lastW) + 0.5f, Math.max(0, Math.min(1, (c[4] * 18 - 0.45f) / 1.05f)));
+                    act.sounds.row(down, spatial(cx, c[2], 0), Math.max(0, Math.min(1, (c[4] * 18 - 0.45f) / 1.05f)));
                 for (float xx = c[0]; xx <= c[1] + 1e-4f; xx += pitch) {
                     if (down) bubbles(xx, c[2], -0.004f, per); else drips(xx, c[2], 0.004f, per);
                 }
@@ -1415,6 +1420,27 @@ public class Pool implements GLSurfaceView.Renderer {
     }
 
     volatile float waterTint = 1f;
+
+    // ---------------------------------------------------------------- spatial sound
+    // Horizon OS already places the panel's audio at the WINDOW (no documented opt-out), so a sound here only
+    // adds its offset from the window's centre, as heard from the tracked head: left/right from the difference
+    // in azimuth (sin, along the head's ear-to-ear axis) between the sound's spot and the panel centre, and a
+    // gentle level change for being nearer/farther than the centre. Never the panel's own direction twice.
+    final float[] headR = {1, 0, 0};
+    volatile boolean spatialOn = true;   // --ez spatial false = the old fixed pan by x across the panel
+    volatile float spatialK = 1.3f;      // --ef spatial_k F: how strongly the offset pans
+
+    /** Window-space spot (metres; glass at z = 0) -> {pan 0 (left) .. 1 (right), gain}. */
+    float[] spatial(float x, float y, float z) {
+        if (!spatialOn) return new float[]{Math.max(0, Math.min(1, x / Math.max(0.1f, lastW) + 0.5f)), 1};
+        float sx = x - ce[0], sy = y - ce[1], sz = z - ce[2];
+        float cx = -ce[0], cy = -ce[1], cz = -ce[2];
+        float ds = (float) Math.sqrt(sx * sx + sy * sy + sz * sz) + 1e-4f, dc = (float) Math.sqrt(cx * cx + cy * cy + cz * cz) + 1e-4f;
+        float d = (sx * headR[0] + sy * headR[1] + sz * headR[2]) / ds - (cx * headR[0] + cy * headR[1] + cz * headR[2]) / dc;
+        float pan = Math.max(0, Math.min(1, 0.5f + 0.5f * d * spatialK));
+        float gain = Math.max(0.7f, Math.min(1.4f, dc / ds));
+        return new float[]{pan, gain};
+    }
     volatile boolean wetFx = true;
     int wetRun = 0, wetSkipSub = 0;   // debug: tile draws running the bead shader / wet but skipped (fully under water)   // beads running off surfacing tiles (--ez wet false)
     volatile float tapStrength = 2.0f, tapScale = 1.7f;   // ripple from touching the water (tune: --ef tap_amp F --ef tap_scale F)

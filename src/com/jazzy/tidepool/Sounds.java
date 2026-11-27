@@ -39,21 +39,22 @@ class Sounds {
         } catch (Exception e) { Log.w(LauncherActivity.TAG, "sounds", e); }
     }
 
-    /** fx = 0 (left edge) .. 1 (right edge) of the panel. */
-    void plop(float fx, float strength) {
-        play(plops[rnd.nextInt(plops.length)], fx, 0.8f * strength, 0.92f + rnd.nextFloat() * 0.16f, "plop");
+    /** pan = 0 (left) .. 1 (right), gain from Pool.spatial(). */
+    void plop(float pan, float gain) {
+        play(plops[rnd.nextInt(plops.length)], pan, 0.8f * gain, 0.92f + rnd.nextFloat() * 0.16f, "plop");
     }
 
-    void dive(float fx) { play(diveId, fx, 0.8f, 0.95f + rnd.nextFloat() * 0.1f, "dive"); }
+    void dive(float pan, float gain) { play(diveId, pan, 0.8f * gain, 0.95f + rnd.nextFloat() * 0.1f, "dive"); }
 
     /** A row of tiles went into (down) or came out of the water while scrolling. speed01 = how fast, 0..1.
      *  Quiet; at most one of each kind every 90 ms so a fast spin doesn't rattle. */
-    void row(boolean down, float fx, float speed01) {
+    void row(boolean down, float[] sp, float speed01) {
+        float fx = sp[0];
         long now = android.os.SystemClock.uptimeMillis();
         if (down) { if (now - lastSink < 90) return; lastSink = now; }
         else { if (now - lastRise < 90) return; lastRise = now; }
         int[] set = down ? sinks : rises;
-        float g = rowVolume / Math.max(1e-3f, volume) * (0.6f + 0.4f * speed01);   // play() multiplies by volume
+        float g = rowVolume / Math.max(1e-3f, volume) * (0.6f + 0.4f * speed01) * sp[1];   // play() multiplies by volume
         play(set[rnd.nextInt(set.length)], fx, g * (volume > 0 ? 1 : 0), 0.9f + rnd.nextFloat() * 0.2f, down ? "sink" : "rise");
     }
 
@@ -63,7 +64,7 @@ class Sounds {
         float l = (float) Math.cos(p) * 1.414f, r = (float) Math.sin(p) * 1.414f;
         float v = volume * gain;
         int s = pool.play(id, Math.min(1, v * l), Math.min(1, v * r), 1, 0, rate);
-        Log.i(LauncherActivity.TAG, "SOUND " + what + " stream " + s);
+        Log.i(LauncherActivity.TAG, String.format("SOUND %s stream %d pan %.2f L %.2f R %.2f", what, s, fx, Math.min(1, v * l), Math.min(1, v * r)));
     }
 
     void release() { pool.release(); }
