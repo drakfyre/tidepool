@@ -414,7 +414,7 @@ public class Pool implements GLSurfaceView.Renderer {
         "    float h1 = hs1(s), h2 = hs1(s + 0.37), h3 = hs1(s + 0.71), h4 = hs1(s + 0.93);\n" +
         "    float r = 0.014 + h2*0.02;\n" +
         "    float x = (c + 0.5 + (h1 - 0.5)*0.24)*CW;\n" +
-        "    float mA = 0.003 + 0.007*h2, mf = 7. + 6.*h4, mp = s*3.;\n" +          // runs meander a little
+        "    float mA = 0.004 + 0.008*h2, mf = 8. + 6.*h4, mp = s*3.;\n" +          // runs meander a little
         "    float xp = x + mA*sin(p.y*mf + mp);\n" +                               // the run's centre at this row
         "    float y0 = 0.05 + h3*0.85, td = 0.3 + h4*0.55, a = 2.5 + h1*5.5;\n" +
         "    if (p.y < y0 - 0.06) continue;\n" +                                    // above where it started: nothing
@@ -431,9 +431,9 @@ public class Pool implements GLSurfaceView.Renderer {
         // vertically, bends it sideways like a long lens, bright along both edges; thins and fades after it passes
         "    else if (p.y > y0 && p.y < y) {\n" +
         "      float age = tt - sqrt(2.*(p.y - y0)/a);\n" +
-        "      float wR = r*0.7*(0.5 + 0.5*exp(-age*0.9)), dx = p.x - xp;\n" +
+        "      float wR = r*0.85*(0.5 + 0.5*exp(-age*0.9)), dx = p.x - xp;\n" +
         "      if (abs(dx) < wR) { float u = abs(dx)/wR;\n" +
-        "        float rv = exp(-age*1.15)*smoothstep(0., 0.05, age + 0.05)*alive*(1. - u*u)*(0.35 + 0.65*h2);\n" +
+        "        float rv = exp(-age*1.6)*smoothstep(0., 0.05, age + 0.05)*alive*(1. - u*u)*(0.35 + 0.65*h2);\n" +
         "        off.x -= dx*0.9*rv;\n" +
         "        blur = max(blur, rv); wet = max(wet, rv*0.7);\n" +
         "        hl += smoothstep(0.6, 0.95, u)*rv*0.2 + smoothstep(0.35, 0., u)*rv*0.05; } }\n" +
