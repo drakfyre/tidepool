@@ -39,9 +39,14 @@ public class Pool implements GLSurfaceView.Renderer {
     int lastFlags = 0;
     String headInfo = "";
 
+    /** Smallest window size we believe: Horizon reports placeholders (0.1 x 0.1 m, even 0.0007 m) before a
+     *  window is really placed. A tiny width once made pitch negative and froze the app (ANR, 2026-11-27). */
+    static final float MIN_REAL_W = 0.11f;
+
     void setWindow(float[] p7, float w, float h) {
+        if (!(w > MIN_REAL_W && h > 0.05f && w < 20 && h < 20)) return;   // placeholder / garbage: keep the last good pose
         System.arraycopy(p7, 0, realWin, 0, 7);
-        realW = w; realH = h; haveReal = w > 0 && h > 0;
+        realW = w; realH = h; haveReal = true;
     }
 
     // ---------------------------------------------------------------- GL state
@@ -1029,6 +1034,8 @@ public class Pool implements GLSurfaceView.Renderer {
 
     /** Grid + drum geometry from the panel size (tiles scale with the window so they always fit). */
     void layout(float W, float H) {
+        if (!(W >= 0.15f)) W = 0.15f;   // never let pitch go <= 0 (also catches NaN)
+        if (!(H >= 0.1f)) H = 0.1f;
         int n = apps == null ? 0 : apps.list.size();
         float margin = 0.02f + 0.03f * W;                 // keep clear of the 2 cm bevel
         float aspect = W / H;
@@ -1282,7 +1289,10 @@ public class Pool implements GLSurfaceView.Renderer {
                 int per = c[5] > 0 ? 18 : 5;   // the launched tile gets a big burst
                 if (c[5] == 0 && act != null && act.sounds != null)   // (the launched tile has its own dive sound)
                     act.sounds.row(down, spatial(cx, c[2], 0), Math.max(0, Math.min(1, (c[4] * 18 - 0.45f) / 1.05f)));
-                for (float xx = c[0]; xx <= c[1] + 1e-4f; xx += pitch) {
+                // one burst per column across the row; bounded no matter what pitch/c hold (a bad pitch once spun forever)
+                int cols2 = pitch > 1e-3f ? (int) Math.min(64, Math.max(0, Math.floor((c[1] - c[0]) / pitch + 1e-3f) + 1)) : 1;
+                for (int q = 0; q < cols2; q++) {
+                    float xx = c[0] + q * Math.max(pitch, 0);
                     if (down) bubbles(xx, c[2], -0.004f, per); else drips(xx, c[2], 0.004f, per);
                 }
             }

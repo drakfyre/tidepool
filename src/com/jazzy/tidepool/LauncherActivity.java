@@ -520,6 +520,12 @@ public class LauncherActivity extends Activity {
                 if (i.hasExtra("service")) runOnUiThread(() -> setServiceEnabled(i.getBooleanExtra("service", true)));
                 if (i.hasExtra("perm")) runOnUiThread(() -> Permissions.ITEMS[i.getIntExtra("perm", 0)].grant.open(LauncherActivity.this));   // debug: = tapping Allow
                 if (i.hasExtra("devopts")) runOnUiThread(() -> Permissions.developerOptions(LauncherActivity.this));
+                if (i.hasExtra("fake_win_w")) {   // debug: feed a (placeholder-sized) window width as if Horizon reported it
+                    float fw = i.getFloatExtra("fake_win_w", 0.0007f);
+                    pool.setWindow(pool.realWin.clone(), fw, fw);
+                    pool.widthM = fw; pool.lastW = fw;
+                    log("FAKE window width " + fw + " -> realW " + pool.realW + " pitch " + pool.pitch);
+                }
                 if (i.hasExtra("menu_page")) runOnUiThread(() -> { if (!menu.shown()) menu.show(); menu.openPage(i.getIntExtra("menu_page", 0)); });
                 if (i.hasExtra("menu_scroll")) runOnUiThread(() -> {   // debug: set (>= 0) or just report the gear menu's scroll
                     int y = i.getIntExtra("menu_scroll", -1);
