@@ -347,7 +347,7 @@ public class LauncherActivity extends Activity {
 
     void updateBgBtn() {
         int m = bgMode();
-        bgBtn.setText(m == 0 ? (seaNow() ? "Auto \u00B7 \uD83D\uDC20" : "Auto \u00B7 \u25D0") : BG_NAMES[m]);
+        bgBtn.setText(m == 0 ? (seaNow() ? "\uD83D\uDC20  Auto" : "\u25D0  Auto") : BG_NAMES[m]);
     }
 
     /** Sea or room, and hold the passthrough camera only while the room is showing. */
