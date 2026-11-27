@@ -106,12 +106,34 @@ public class Apps {
     }
     static final float WIDE_ASPECT = (1 + Pool.SIZE_K) / Pool.SIZE_K;   // two columns + the gap between
 
+    /**
+     * Meta's own Library hides these (Jazzy: hide what isn't on Meta's launcher). Copied from Horizon's SystemUX
+     * (class next to the 'library_system_app' tag, v2.x on Fathom 2026-11-27): setup/NUX screens, stubs and
+     * services that still have a launcher entry. Keep it in sync if Meta adds more.
+     */
+    static final Set<String> META_HIDDEN = new HashSet<>(java.util.Arrays.asList(
+        "com.android.intentresolver", "com.android.managedprovisioning", "com.android.permissioncontroller",
+        "com.android.settings", "com.facebook.horizon", "com.meta.handseducationmodule", "com.meta.pclinkservice.server",
+        "com.meta.rl.trust.service", "com.meta.surfacetypingnux", "com.oculus.assistant", "com.oculus.extrapermissions",
+        "com.oculus.eyetrackingnux", "com.oculus.firsttimenux", "com.oculus.guardian", "com.oculus.guardiansetup",
+        "com.oculus.identitymanagement.service", "com.oculus.integrity", "com.oculus.metacam", "com.oculus.mrds",
+        "com.oculus.os.clearactivity", "com.oculus.os.qrcodereader", "com.oculus.os.voidactivity",
+        "com.oculus.os.vrlockscreen", "com.oculus.os.vrusb", "com.oculus.prescriptionlens", "com.oculus.q4b.mdm",
+        "com.oculus.q4bservice", "com.oculus.systempermissions", "com.oculus.systemux", "com.oculus.vralertservice",
+        "com.oculus.vrshell", "com.oculus.xrstreamingclient",
+        // ours (Jazzy): helper apps with nothing to show
+        "com.termux.api", "com.termux.boot"));
+
+    /** Gear menu > Tiles > Meta system apps: Hide (default) / Show. */
+    static boolean hideSystem(Context c) { return c.getSharedPreferences("ui", Context.MODE_PRIVATE).getBoolean("hide_sys", true); }
+
     static Apps load(Context ctx) {
         long t0 = System.currentTimeMillis();
         Apps a = new Apps();
         PackageManager pm = ctx.getPackageManager();
         SharedPreferences pins = ctx.getSharedPreferences("pins", Context.MODE_PRIVATE);
         Set<String> seen = new HashSet<>();
+        boolean hide = hideSystem(ctx);
         List<Object[]> found = new ArrayList<>();   // {ResolveInfo, vr}
         for (String cat : new String[]{"com.oculus.intent.category.VR", Intent.CATEGORY_LAUNCHER}) {
             Intent q = new Intent(Intent.ACTION_MAIN).addCategory(cat);
@@ -119,6 +141,7 @@ public class Apps {
                 ActivityInfo ai = ri.activityInfo;
                 if (ai.packageName.equals(ctx.getPackageName())) continue;
                 if (!seen.add(ai.packageName)) continue;   // one tile per app (VR entry wins)
+                if (hide && META_HIDDEN.contains(ai.packageName)) continue;
                 found.add(new Object[]{ri, cat.startsWith("com.oculus")});
             }
         }

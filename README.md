@@ -5,6 +5,10 @@ glass is moving water over the refracted passthrough camera with a crystal bevel
 it, and every installed app (2D apps and Quest VR games, plus "Library (classic)") is a crystal tile on a
 rolodex drum floating out of the water. Out of passthrough, the room behind the glass becomes open sea.
 
+**Meta system apps** (gear menu > Tiles, Hide by default): tiles match Meta's own Library. Setup screens, stubs
+and services with a launcher entry are hidden using the list Horizon's SystemUX uses (`Apps.META_HIDDEN`), plus
+Termux:API and Termux:Boot. Files, Browser, Gallery, Store etc. stay.
+
 **Quest 2:** Tidepool runs there too, lighter: it's sea only (no camera for apps, so no Auto/Room/Sea button
 and no camera permission) and the Effects (wet tiles, fish, galaxy) start Off; turn them on in the gear menu if
 the headset keeps up. If a headset has no motion sensor the tracker can use, the kcal pill, tracker screen and
