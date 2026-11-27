@@ -414,7 +414,7 @@ public class Pool implements GLSurfaceView.Renderer {
         "    float h1 = hs1(s), h2 = hs1(s + 0.37), h3 = hs1(s + 0.71), h4 = hs1(s + 0.93);\n" +
         "    float r = 0.014 + h2*0.02;\n" +
         "    float x = (c + 0.5 + (h1 - 0.5)*0.24)*CW;\n" +
-        "    float mA = 0.002 + 0.005*h2, mf = 4. + 4.*h4, mp = s*3.;\n" +          // runs meander a little
+        "    float mA = 0.003 + 0.007*h2, mf = 7. + 6.*h4, mp = s*3.;\n" +          // runs meander a little
         "    float xp = x + mA*sin(p.y*mf + mp);\n" +                               // the run's centre at this row
         "    float y0 = 0.05 + h3*0.85, td = 0.3 + h4*0.55, a = 2.5 + h1*5.5;\n" +
         "    if (p.y < y0 - 0.06) continue;\n" +                                    // above where it started: nothing
@@ -425,7 +425,7 @@ public class Pool implements GLSurfaceView.Renderer {
         "    float q = length(d)/r;\n" +
         "    if (q < 1.) { float z = sqrt(1. - q*q);\n" +
         "      off -= d*1.7*alive;\n" +                                             // lens: flipped image of the art
-        "      hl += (smoothstep(0.5, 0.0, length(d/r - vec2(-0.35, -0.4)))*0.9 + smoothstep(0.7, 1.0, q)*0.2)*alive;\n" +
+        "      hl += (smoothstep(0.26, 0.0, length(d/r - vec2(-0.35, -0.4)))*0.5 + smoothstep(0.7, 1.0, q)*0.2)*alive;\n" +
         "      rim = max(rim, smoothstep(0.55, 1.0, q)*(1. - smoothstep(0.92, 1.0, q)*0.5)*alive); wet = max(wet, alive); }\n" +
         // its rivulet (like water running down a camera lens): a soft streak that smears what's behind it
         // vertically, bends it sideways like a long lens, bright along both edges; thins and fades after it passes
