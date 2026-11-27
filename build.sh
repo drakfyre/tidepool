@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 ANDROID_JAR=${ANDROID_JAR:-$HOME/android-sdk/platforms/android-34/android.jar}
 rm -rf build && mkdir -p build/classes build/dex
-aapt2 link -I "$ANDROID_JAR" --manifest AndroidManifest.xml -o build/unsigned.apk
+aapt2 link -I "$ANDROID_JAR" --manifest AndroidManifest.xml -A assets -o build/unsigned.apk
 javac -source 8 -target 8 -Xlint:-options -cp "$ANDROID_JAR" -d build/classes $(find src -name '*.java')
 d8 --lib "$ANDROID_JAR" --min-api 29 --output build/dex $(find build/classes -name '*.class')
 (cd build/dex && zip -q ../unsigned.apk classes.dex)
