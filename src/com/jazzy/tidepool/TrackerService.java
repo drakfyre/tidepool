@@ -289,10 +289,16 @@ public class TrackerService extends Service implements SensorEventListener, Moti
 
     // ---------- test hook: fake 1 s epochs, so the rules can be tested without moving ----------
     private boolean testScreen;
+    private OverlayProbe overlay;   // EXPERIMENT (branch overlay-probe)
     private final android.content.BroadcastReceiver testHook = new android.content.BroadcastReceiver() {
         @Override public void onReceive(android.content.Context c, Intent in) {
             if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) == 0) return;
             if (in.getBooleanExtra("reset", false)) resetToday();
+            if (in.getBooleanExtra("overlay_types", false)) { if (overlay == null) overlay = new OverlayProbe(TrackerService.this); overlay.logTypes(); Log.i(TAG, "OVERLAY immersive app: " + overlay.immersiveApp()); }
+            if (in.hasExtra("overlay")) {   // EXPERIMENT: overlay variants (see OverlayProbe)
+                if (overlay == null) overlay = new OverlayProbe(TrackerService.this);
+                overlay.set(in.getIntExtra("overlay", 0), in.getIntExtra("vtype", 0), in.getLongExtra("hints", 0), in.getFloatExtra("ow", 0.3f));
+            }
             testScreen = in.getBooleanExtra("screen", testScreen);
             int n = in.getIntExtra("epochs", 0);
             double enmo = in.getFloatExtra("enmo", 0), jitter = in.getFloatExtra("jitter", 0.01f);
