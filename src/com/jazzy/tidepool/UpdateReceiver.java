@@ -18,12 +18,14 @@ public class UpdateReceiver extends BroadcastReceiver {
     @Override public void onReceive(Context c, Intent intent) {
         if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(intent.getAction())) {
             String v = Updater.myVersionName(c);
-            Log.i(Updater.TAG, "UPDATE package replaced: now " + v);
-            Updater.status(c, "up_to_date", v, "updated");
+            // only our own self-update says so (adb/SideQuest installs replace the package too)
+            boolean mine = "installing".equals(Updater.prefs(c).getString("state", ""));
+            Log.i(Updater.TAG, "UPDATE package replaced: now " + v + (mine ? " (self-update)" : " (installed from outside)"));
+            Updater.status(c, "up_to_date", v, mine ? "updated" : "");
             TidepoolService.start(c);
-            boolean reopen = Updater.prefs(c).getBoolean("reopen", false);
+            boolean reopen = mine && Updater.prefs(c).getBoolean("reopen", false);
             Updater.prefs(c).edit().putBoolean("reopen", false).apply();
-            Updater.notify(c, "Updated to " + v + " ✨", null);
+            if (mine) Updater.notify(c, "Updated to " + v + " ✨", null);
             if (reopen) {
                 try {
                     c.startActivity(new Intent(c, LauncherActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));

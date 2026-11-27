@@ -73,11 +73,17 @@ class SettingsMenu {
 
     void toggle() { if (shown()) hide(); else show(); }
 
-    void hide() { scrim.setVisibility(View.GONE); scrim.removeAllViews(); }
+    void hide() { scrim.setVisibility(View.GONE); scrim.removeAllViews(); scroll = null; }
+
+    ScrollView scroll;
 
     void show() {
+        // rebuilding while open (a setting tapped, resize, update status): keep the scroll position
+        final int keepY = shown() && scroll != null ? scroll.getScrollY() : 0;
         scrim.removeAllViews();
         ScrollView sv = new ScrollView(act);
+        scroll = sv;
+        if (keepY > 0) sv.post(() -> sv.scrollTo(0, keepY));
         card = new LinearLayout(act);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(18), dp(12), dp(18), dp(14));

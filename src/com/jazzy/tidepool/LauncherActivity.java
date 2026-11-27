@@ -514,6 +514,11 @@ public class LauncherActivity extends Activity {
                 if (i.hasExtra("rawinfo")) log("RAWSPACE " + rawSpace.info());
                 if (i.hasExtra("update_url")) Updater.prefs(LauncherActivity.this).edit().putString("url_override", i.getStringExtra("update_url")).apply();
                 if (i.hasExtra("update_check")) checkForUpdate();
+                if (i.hasExtra("menu_scroll")) runOnUiThread(() -> {   // debug: set (>= 0) or just report the gear menu's scroll
+                    int y = i.getIntExtra("menu_scroll", -1);
+                    if (menu.scroll != null && y >= 0) menu.scroll.scrollTo(0, y);
+                    gl.postDelayed(() -> log("MENU scrollY " + (menu.scroll != null ? menu.scroll.getScrollY() : -1) + " shown " + menu.shown()), 200);
+                });
                 if (i.hasExtra("spaceprobe")) new Thread(LauncherActivity.this::spaceProbe).start();
                 if (i.hasExtra("skip")) pool.skip = i.getIntExtra("skip", 0);
                 if (i.hasExtra("wet")) pool.wetFx = i.getBooleanExtra("wet", true);
