@@ -41,6 +41,24 @@ VR category, plus "Library (classic)") is a crystal tile on a rolodex drum float
   background button.
 
 ## Known issues
+- **Head offset after a reboot** (Jazzy, 2026-11-27). After restarting Fathom, Tidepool saw the head about 0.9 m to
+  the side of the panel and 0.3 m above it. A fresh Stereo Window session showed the same offset, so the cause is
+  the OS, not stale app state.
+  - Root cause: `VolumetricWindowInfo.getPose()` returns poses in Horizon's **RAW** space, not OpenXR's stationary
+    space. Before the reboot the two happened to coincide; after it, they didn't.
+  - Proof: the hidden `horizonos.app.volumetricwindow.spaces.SpaceManagerClient` was run from the shell uid through
+    `app_process`, with `createRawReferenceSpace()`, `acquireWindowSpaceFromUuid(<windowSpace uuid from dumpsys
+    volumetric_window>)` and `getPose(win, raw, nanoTime)`. The pose it returned equals the reported window pose
+    exactly.
+  - Other reference types from `nativeSpaceCreateReference(handle, t)`: only t=0 is named (RAW). t=1 gives a NaN
+    orientation to the shell, possibly the head, which needs tracking access.
+  - Dead end: trilaterating the head from every window's `distanceFromUser` in `dumpsys volumetric_window`.
+    The residual was 0.22 m, so the field isn't a plain centre distance. The window *facings* do agree, though: the
+    three panels all point at one spot about 0.75 m away.
+  - Debug probe: `--ez spaceprobe true` logs types 1-5 in RAW, together with the OpenXR head poses, to
+    files/log.txt. Hidden-API enforcement blocks the app (NoSuchMethodException).
+  - Planned fix: derive RAW -> stationary from head-in-RAW vs the OpenXR head pose, then apply it to the eyes and
+    the camera mapping. The same fix is needed in stereo-window.
 - **Scroll sometimes settles on completely different tiles** (Jazzy, 2026-11-27, seen with direct hand touch, not
   reproducible on demand). Suspected cause: the fling speed was computed per rendered frame, so several touch
   events in one frame, or the finger slipping as the hand pulls away, made a huge fling. 0.9 computes it from the
