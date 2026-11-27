@@ -622,6 +622,13 @@ public class LauncherActivity extends Activity {
                     log("ATLAS dumped " + pool.apps.pages.size());
                 }).start();
                 if (i.hasExtra("hide_mode")) { int hm = i.getIntExtra("hide_mode", -1); android.content.SharedPreferences.Editor ed = getSharedPreferences("ui", MODE_PRIVATE).edit(); if (hm < 0) ed.remove("hide_mode"); else ed.putInt("hide_mode", hm); ed.commit(); runOnUiThread(LauncherActivity.this::reloadApps); }   // debug: -1 = unset
+                if (i.hasExtra("launch_action")) runOnUiThread(() -> {   // debug: start an action (+ optional component) from Tidepool
+                    String ac = i.getStringExtra("launch_action"), cn = i.getStringExtra("launch_to");
+                    Intent li = new Intent(ac).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    if (cn != null) li.setComponent(android.content.ComponentName.unflattenFromString(cn));
+                    try { startActivity(li); log("LAUNCHTEST ok " + ac + " " + cn); }
+                    catch (Throwable t) { log("LAUNCHTEST fail " + ac + " " + t); }
+                });
                 if (i.hasExtra("launch_comp")) runOnUiThread(() -> {   // debug: can Tidepool itself start this component?
                     String cn = i.getStringExtra("launch_comp");
                     try { startActivity(new Intent(Intent.ACTION_MAIN).setComponent(android.content.ComponentName.unflattenFromString(cn)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); log("LAUNCHTEST ok " + cn); }
