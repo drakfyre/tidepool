@@ -49,14 +49,30 @@ final class Updater {
     /** Called (any thread) whenever the status changes, so an open gear menu can refresh. */
     static volatile Runnable listener;
 
-    static SharedPreferences prefs(Context c) { return c.getSharedPreferences("updater", Context.MODE_PRIVATE); }
+    /** Updater state in files/updater.json, shared by the panel and the ":tracker" process (which runs the
+     *  periodic checks while tracking is on). Old installs' SharedPreferences "updater" is simply not used. */
+    static SharedPreferences prefs(Context c) { return new FilePrefs(c, "updater"); }
+
+    /** Is the panel open? (written by LauncherActivity on resume/pause; read by whichever process updates) */
+    static boolean panelOpen(Context c) { return new FilePrefs(c, "panel").getBoolean("open", false); }
 
     static String url(Context c) {
         String o = prefs(c).getString("url_override", "");
         return !o.isEmpty() ? o : URL_LATEST;
     }
 
-    static boolean auto(Context c) { return c.getSharedPreferences("ui", Context.MODE_PRIVATE).getBoolean("autoupdate", true); }
+    /** Auto-update switch, in updater.json so the ":tracker" process sees changes (older builds kept it in
+     *  the panel's "ui" prefs: used once as the starting value). */
+    static boolean auto(Context c) {
+        FilePrefs p = new FilePrefs(c, "updater");
+        if (p.contains("auto")) return p.getBoolean("auto", true);
+        return c.getSharedPreferences("ui", Context.MODE_PRIVATE).getBoolean("autoupdate", true);
+    }
+
+    static void setAuto(Context c, boolean on) {
+        new FilePrefs(c, "updater").edit().putBoolean("auto", on).commit();
+        c.getSharedPreferences("ui", Context.MODE_PRIVATE).edit().putBoolean("autoupdate", on).apply();
+    }
 
     static long myVersion(Context c) {
         try { return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).getLongVersionCode(); }

@@ -23,7 +23,7 @@ public class BootReceiver extends BroadcastReceiver {
         final PendingResult pr = goAsync();
         boolean overlay = android.provider.Settings.canDrawOverlays(app);
         android.content.SharedPreferences ui = app.getSharedPreferences("ui", Context.MODE_PRIVATE);
-        boolean bg = ui.getBoolean("boot_bg", true), panel = bg && ui.getBoolean("boot_panel", false);   // app needs the service on
+        boolean bg = TidepoolService.enabled(app), panel = bg && ui.getBoolean("boot_panel", false);   // (tracking on = the tracker is the service)   // app needs the service on
         note(app, "BOOT " + intent.getAction() + " background=" + bg + " panel=" + panel + " canDrawOverlays=" + overlay);
         TidepoolService.start(app);   // (does nothing if the service is turned off)   // the "tap to open Tidepool" notification
         if (!panel) { pr.finish(); return; }

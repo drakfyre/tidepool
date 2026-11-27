@@ -25,6 +25,8 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- system-wide Recently used / Most used; the user allows it in gear menu > Permissions (Usage access) -->
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
+    <!-- calorie tracker: the headset IMU at ~800 Hz (sensor type 65537, oculus.sensor.hmd_imu.2) -->
+    <uses-permission android:name="android.permission.HIGH_SAMPLING_RATE_SENSORS" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <!-- granted over adb (appops SYSTEM_ALERT_WINDOW allow): lets the boot receiver open the launcher -->
@@ -56,6 +58,12 @@
             android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Keeps a notification up that opens the Tidepool launcher" />
+        </service>
+        <!-- the calorie tracker: its own process, so a stuck or closed panel never stops it -->
+        <service android:name=".TrackerService" android:exported="false" android:process=":tracker"
+            android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Counts calories from the headset's motion sensor while you play" />
         </service>
         <receiver android:name=".UpdateReceiver" android:exported="false">
             <intent-filter>

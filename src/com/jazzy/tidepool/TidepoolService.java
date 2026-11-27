@@ -25,8 +25,8 @@ public class TidepoolService extends Service {
 
     /** The background service setting (gear menu; prefs ui boot_bg, default on). Off = off entirely:
      *  no service at boot, on panel open or after updates (the panel then does the update checks). */
-    static boolean enabled(Context c) {
-        return c.getSharedPreferences("ui", Context.MODE_PRIVATE).getBoolean("boot_bg", true);
+    static boolean enabled(Context c) {   // tracking on = a background service always runs (the tracker)
+        return Features.tracking(c) || c.getSharedPreferences("ui", Context.MODE_PRIVATE).getBoolean("boot_bg", true);
     }
 
     static void stop(Context c) {
@@ -34,6 +34,7 @@ public class TidepoolService extends Service {
     }
 
     static void start(Context c) {
+        if (Features.tracking(c)) { TrackerService.start(c); return; }   // the tracker is the background service then
         if (!enabled(c)) return;
         try {
             c.startForegroundService(new Intent(c, TidepoolService.class));

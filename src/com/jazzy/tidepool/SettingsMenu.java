@@ -25,6 +25,15 @@ class SettingsMenu {
     final FrameLayout scrim;
     LinearLayout card;
     TextView volLabel;
+    final TrackerPages tp = new TrackerPages(this);
+
+    /** Live numbers on the tracker's Today page, once a second while it's open. */
+    final Runnable trackerTick = new Runnable() {
+        public void run() {
+            if (shown() && page == TrackerPages.PAGE_TODAY) tp.refresh();
+            scrim.postDelayed(this, 1000);
+        }
+    };
 
     SettingsMenu(LauncherActivity act, FrameLayout root) {
         this.act = act;
@@ -34,6 +43,7 @@ class SettingsMenu {
         scrim.setClickable(true);
         scrim.setOnClickListener(v -> hide());
         root.addView(scrim, new FrameLayout.LayoutParams(-1, -1));
+        scrim.postDelayed(trackerTick, 1000);
         // the panel was resized while the menu is open: rebuild it to fit
         scrim.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             if (shown() && (r - l != or - ol || b - t != ob - ot)) v.post(this::show);
@@ -73,7 +83,12 @@ class SettingsMenu {
 
     void toggle() { if (shown()) hide(); else show(); }
 
-    void hide() { scrim.setVisibility(View.GONE); scrim.removeAllViews(); scroll = null; page = 0; shownPage = -1; }
+    void hide() {
+        // first run: the welcome page stays until a choice is made; launcher off: the tracker IS the home screen
+        if (!Features.onboarded(act)) { openPage(TrackerPages.PAGE_WELCOME); return; }
+        if (!Features.launcher(act)) { if (page != TrackerPages.PAGE_TODAY || !shown()) openPage(TrackerPages.PAGE_TODAY); return; }
+        scrim.setVisibility(View.GONE); scrim.removeAllViews(); scroll = null; page = 0; shownPage = -1;
+    }
 
     ScrollView scroll;
     /** 0 = main settings, 1 = wireless debugging guide (a subpage). */
@@ -113,15 +128,38 @@ class SettingsMenu {
 
         // title row
         LinearLayout tr = row();
-        if (page == 1) {
-            TextView back = chip("‹ Back", false); back.setOnClickListener(v -> openPage(0)); tr.addView(back);
+        boolean home = page == TrackerPages.PAGE_TODAY && !Features.launcher(act);   // the tracker as the home screen
+        int backTo = page == 1 ? 0 : page == TrackerPages.PAGE_HISTORY ? TrackerPages.PAGE_TODAY : -1;
+        if (backTo >= 0) {
+            TextView back = chip("‹ Back", false); back.setOnClickListener(v -> openPage(backTo)); tr.addView(back);
             TextView sp = text("", 4, PINK); sp.setLayoutParams(new LinearLayout.LayoutParams(dp(8), 1)); tr.addView(sp);
         }
-        TextView title = text(page == 1 ? "Wireless debugging" : "Tidepool settings", 16, PINK); title.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        String[] titles = {"Tidepool settings", "Wireless debugging", "Calorie tracker", "History", "Welcome to Tidepool 🐉"};
+        TextView title = text(titles[Math.max(0, Math.min(titles.length - 1, page))], 16, PINK); title.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         tr.addView(title);
-        TextView close = chip("✕", false); close.setOnClickListener(v -> hide()); tr.addView(close);
+        if (home) {   // tracker home: the gear goes to settings
+            TextView gear = chip("⚙", false); gear.setOnClickListener(v -> openPage(0)); tr.addView(gear);
+        } else if (page != TrackerPages.PAGE_WELCOME) {
+            TextView close = chip("✕", false); close.setOnClickListener(v -> hide()); tr.addView(close);
+        }
         card.addView(tr);
         if (page == 1) { adbGuide(); scrim.setVisibility(View.VISIBLE); return; }
+        if (page == TrackerPages.PAGE_TODAY) { tp.today(); scrim.setVisibility(View.VISIBLE); return; }
+        if (page == TrackerPages.PAGE_HISTORY) { tp.history(); scrim.setVisibility(View.VISIBLE); return; }
+        if (page == TrackerPages.PAGE_WELCOME) { tp.welcome(); scrim.setVisibility(View.VISIBLE); return; }
+
+        // features: two switches (onboarding sets them); at least one stays on
+        section("Features");
+        boolean fl = Features.launcher(act), ft = Features.tracking(act);
+        choice("Launcher (app tiles)", new String[]{"On", "Off"}, fl ? 0 : 1, i -> act.setFeatures(i == 0, Features.tracking(act), true));
+        choice("Calorie tracking", new String[]{"On", "Off"}, ft ? 0 : 1, i -> act.setFeatures(Features.launcher(act), i == 0, false));
+        if (ft) {
+            Flow tf = flow();
+            TextView open = chip("🔥 Calorie tracker ›", false);
+            open.setOnClickListener(v -> openPage(TrackerPages.PAGE_TODAY));
+            tf.addView(open);
+            card.addView(tf);
+        }
 
         // sound
         section("Sound");
@@ -206,9 +244,10 @@ class SettingsMenu {
 
         // boot
         section("On headset startup");
-        boolean bootBg = ui().getBoolean("boot_bg", true);
-        choice("Start Tidepool background service\nOpen in notifications", new String[]{"On", "Off"}, bootBg ? 0 : 1,
-                i -> act.setServiceEnabled(i == 0));
+        boolean tracking = Features.tracking(act);
+        boolean bootBg = tracking || ui().getBoolean("boot_bg", true);
+        choice("Start Tidepool background service\nOpen in notifications" + (tracking ? "\n(always on while calorie tracking is on)" : ""),
+                new String[]{"On", "Off"}, bootBg ? 0 : 1, i -> act.setServiceEnabled(i == 0), !tracking);
         // the app only starts at boot together with the service: greyed out while the service is off
         choice("Start Tidepool app", new String[]{"On", "Off"}, ui().getBoolean("boot_panel", false) ? 0 : 1,
                 i -> ui().edit().putBoolean("boot_panel", i == 0).apply(), bootBg);
@@ -216,7 +255,7 @@ class SettingsMenu {
         // updates
         section("Updates");
         choice("Auto-update from GitHub", new String[]{"On", "Off"}, Updater.auto(act) ? 0 : 1,
-                i -> ui().edit().putBoolean("autoupdate", i == 0).apply());
+                i -> Updater.setAuto(act, i == 0));
         Flow ur = flow();
         TextView check = chip("Check now", false);
         check.setOnClickListener(v -> act.checkForUpdate());

@@ -101,6 +101,20 @@ public class LauncherActivity extends Activity {
                 FrameLayout.LayoutParams.WRAP_CONTENT, android.view.Gravity.TOP | android.view.Gravity.START);
         bl.setMargins(34, 30, 0, 0);
         root.addView(bgBtn, bl);
+        // calorie pill, top centre (launcher + tracking): today's kcal, opens the tracker
+        kcalBtn = new TextView(this);
+        kcalBtn.setTextColor(0xfff4e8ff);
+        kcalBtn.setTextSize(13);
+        kcalBtn.setPadding(22, 8, 22, 10);
+        android.graphics.drawable.GradientDrawable bg3 = new android.graphics.drawable.GradientDrawable();
+        bg3.setColor(0x664f2640); bg3.setCornerRadius(40); bg3.setStroke(2, 0x99ff7fbf);
+        kcalBtn.setBackground(bg3);
+        kcalBtn.setOnClickListener(v -> menu.openPage(TrackerPages.PAGE_TODAY));
+        FrameLayout.LayoutParams kl = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT, android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL);
+        kl.setMargins(0, 30, 0, 0);
+        root.addView(kcalBtn, kl);
+        kcalBtn.post(kcalTick);
         updateBgBtn();
         menu = new SettingsMenu(this, root);
         setContentView(root);
@@ -263,6 +277,7 @@ public class LauncherActivity extends Activity {
     Thread loader;
 
     void reloadApps() {
+        if (!Features.launcher(this)) { pool.pending = new Apps(); return; }   // launcher off: no tiles, no app scan
         if (loader != null && loader.isAlive()) { reloadAgain = true; return; }
         loader = new Thread(() -> {
             do {
@@ -385,6 +400,7 @@ public class LauncherActivity extends Activity {
 
     /** Fetch/refresh cover art in the background (each app at most daily); reload tiles if any changed. */
     void artSweep() {
+        if (!Features.launcher(this)) return;
         long now = System.currentTimeMillis();
         if (now - lastArtSweep < 3 * 3600_000L || (artThread != null && artThread.isAlive())) return;
         lastArtSweep = now;
@@ -667,11 +683,52 @@ public class LauncherActivity extends Activity {
 
     /** Gear menu switch: the background service on/off, effective right away (off = off entirely). */
     void setServiceEnabled(boolean on) {
+        if (!on && Features.tracking(this)) return;   // the tracker needs it (the switch is locked on)
         android.content.SharedPreferences.Editor e = getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("boot_bg", on);
         if (!on) e.putBoolean("boot_panel", false);   // "Start Tidepool app" switches off with it (and is greyed out)
         e.commit();
         if (on) TidepoolService.start(this); else TidepoolService.stop(this);
         log("SERVICE " + (on ? "on" : "off"));
+    }
+
+    TextView kcalBtn;
+    /** Refreshes the calorie pill every 2 s (shown when both the launcher and tracking are on). */
+    final Runnable kcalTick = new Runnable() {
+        public void run() {
+            boolean on = Features.tracking(LauncherActivity.this) && Features.launcher(LauncherActivity.this);
+            kcalBtn.setVisibility(on ? View.VISIBLE : View.GONE);
+            if (on) {
+                org.json.JSONObject o = TrackerStore.read(LauncherActivity.this, TrackerStore.LIVE);
+                double kcal = o.optDouble("kcal", 0), goal = o.optDouble("goal_kcal", 300);
+                kcalBtn.setText(String.format(java.util.Locale.US, "🔥 %.0f / %.0f", kcal, goal) + (kcal >= goal ? "  ✨" : ""));
+            }
+            kcalBtn.postDelayed(this, 2000);
+        }
+    };
+
+    /** Gear menu > Features switches (at least one stays on; says so if it had to turn one on). */
+    void setFeatures(boolean launcher, boolean tracking, boolean fromLauncherSwitch) {
+        String note = Features.set(this, launcher, tracking, fromLauncherSwitch);
+        if (note != null) android.widget.Toast.makeText(this, note, android.widget.Toast.LENGTH_LONG).show();
+        afterFeatures();
+        menu.show();
+    }
+
+    /** Onboarding: Launcher / Tracker / Both. */
+    void chooseFeatures(boolean launcher, boolean tracking) {
+        log("ONBOARDING launcher=" + launcher + " tracking=" + tracking);
+        Features.set(this, launcher, tracking, true);
+        afterFeatures();
+        if (tracking && !launcher) menu.openPage(TrackerPages.PAGE_TODAY);
+        else menu.hide();
+    }
+
+    void afterFeatures() {
+        // the tracker's milestone pop-ups are notifications: ask now if we can't post them yet
+        if (Features.tracking(this) && !Permissions.granted(this, "android.permission.POST_NOTIFICATIONS"))
+            Permissions.request(this, Permissions.REQ_NOTIFY, "android.permission.POST_NOTIFICATIONS");
+        gl.queueEvent(() -> { pool.flare = Math.max(pool.flare, 0.6f); pool.riseT0 = pool.t + 0.35f; });
+        reloadApps();
     }
 
     void checkForUpdate() {
@@ -817,7 +874,11 @@ public class LauncherActivity extends Activity {
         super.onResume();
         resumed = true;
         panelOpen = true;
+        new FilePrefs(this, "panel").edit().putBoolean("open", true).commit();   // for the ":tracker" process
         if (menu != null && menu.shown()) menu.show();   // back from a Settings page: refresh Permissions
+        // first run: the welcome page; launcher off: the calorie tracker is the home screen
+        if (menu != null && (!Features.onboarded(this) || !Features.launcher(this)) && !menu.shown())
+            gl.post(() -> menu.hide());   // hide() routes to the welcome / tracker page
         Updater.listener = () -> runOnUiThread(() -> { if (menu != null && menu.shown()) menu.show(); });
         TidepoolService.start(this);  // resident notification (if the service is on); re-posted if it was swiped away
         gl.removeCallbacks(panelUpdateTick);
@@ -838,6 +899,7 @@ public class LauncherActivity extends Activity {
     protected void onPause() {
         resumed = false;
         panelOpen = false;
+        new FilePrefs(this, "panel").edit().putBoolean("open", false).commit();
         Updater.listener = null;
         gl.removeCallbacks(panelUpdateTick);
         poseRunning = false;
