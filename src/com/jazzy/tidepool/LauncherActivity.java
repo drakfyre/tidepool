@@ -402,6 +402,7 @@ public class LauncherActivity extends Activity {
                 if (i.hasExtra("chrome")) pool.chrome = i.getFloatExtra("chrome", 1);
                 if (i.hasExtra("glow")) pool.bevelGlow = i.getFloatExtra("glow", 1);
                 if (i.hasExtra("skip")) pool.skip = i.getIntExtra("skip", 0);
+                if (i.hasExtra("gputime")) pool.gpu.on = i.getBooleanExtra("gputime", false);
                 if (i.hasExtra("tap_x")) {
                     float x = i.getFloatExtra("tap_x", 0.5f), y = i.getFloatExtra("tap_y", 0.5f);
                     pool.press(x, y);

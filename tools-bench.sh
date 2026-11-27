@@ -7,6 +7,7 @@ cd "$(dirname "$0")"
 pm install -r /data/local/tmp/tp.apk >/dev/null
 am start -n com.jazzy.tidepool/.LauncherActivity >/dev/null; sleep 4
 B="am broadcast -a com.jazzy.tidepool.TUNE -p com.jazzy.tidepool"
+$B --ez gputime true >/dev/null
 $B --ei bg 2 >/dev/null; sleep 3; logcat -c; sleep 16; echo "== SEA"; logcat -d -s Tidepool:I | grep FPS | tail -2
 $B --ei bg 1 >/dev/null; sleep 3; logcat -c; sleep 16; echo "== ROOM"; logcat -d -s Tidepool:I | grep FPS | tail -2
-$B --ei bg 0 >/dev/null' 2>&1 | grep -v daemon | sed 's/.*Tidepool: //'
+$B --ez gputime false >/dev/null; $B --ei bg 0 >/dev/null' 2>&1 | grep -v daemon | sed 's/.*Tidepool: //'

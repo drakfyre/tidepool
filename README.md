@@ -49,7 +49,7 @@ The app must be opened once after install (stopped apps get no boot broadcast).
     ./tools-shot.sh [TUNE extras]   # app's own GL frame -> shot.png / shot-left.png
 FPS + sea state + real CPU ms + GPU ms per pass (timer queries; water, fish, galaxy, tiles, parts, heightmap, camera)
 go to logcat every 5 s (`logcat -s Tidepool:I | grep FPS`); taps log STARTLE counts. `./tools-bench.sh` installs,
-opens and logs sea + room timings. `--ei skip N` hides passes for A/B (1 water, 2 fish, 4 galaxy, 8 tiles, 16 parts).
+opens and logs sea + room timings. GPU timers are off unless `--ez gputime true`. `--ei skip N` hides passes for A/B (1 water, 2 fish, 4 galaxy, 8 tiles, 16 parts).
 
 ## Performance notes (0.5)
 The water height is rendered ONCE per frame into a ~1 mm/texel R16F texture (HM_FS, unit 2, mipmapped for the fish);

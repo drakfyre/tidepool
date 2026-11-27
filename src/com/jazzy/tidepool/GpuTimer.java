@@ -16,6 +16,7 @@ class GpuTimer {
     final double[] sum = new double[P];
     int frames = 0, slot = 0, cur = -1;
     boolean ok;
+    volatile boolean on = false;   // off by default (a resident app): --ez gputime true
 
     void init() {
         String ext = GLES30.glGetString(GLES30.GL_EXTENSIONS);
@@ -26,7 +27,7 @@ class GpuTimer {
 
     /** Call at the start of a frame: collect the results of the oldest ring slot. */
     void frame() {
-        if (!ok) return;
+        if (!ok || !on) return;
         slot = (slot + 1) % RING;
         int[] r = new int[1];
         boolean any = false;
@@ -46,7 +47,7 @@ class GpuTimer {
     /** Start timing pass p (ends the previous one). Several begin() calls for the same pass in one
      *  frame (left + right eye) need separate slots, so passes are timed once per frame on eye 0 only. */
     void begin(int p) {
-        if (!ok) return;
+        if (!ok || !on) return;
         end();
         int i = slot * P + p;
         if (used[i]) return;   // still pending from RING frames ago: skip this one
@@ -63,6 +64,7 @@ class GpuTimer {
     /** "water 3.10 fish 0.80 ... total X ms/frame" (both eyes = 2x the eye-0 figure), then reset. */
     String report() {
         if (!ok) return "gpu timer n/a";
+        if (!on) return "gpu timer off (--ez gputime true)";
         if (frames == 0) return "gpu: no samples";
         StringBuilder sb = new StringBuilder("gpu ms/frame (x2 eyes):");
         double tot = 0;
