@@ -28,12 +28,6 @@ class SettingsMenu {
     final TrackerPages tp;   // (created in the constructor, after act is set)
 
     /** Live numbers on the tracker's Today page, once a second while it's open. */
-    final Runnable trackerTick = new Runnable() {
-        public void run() {
-            if (shown() && page == TrackerPages.PAGE_TODAY) tp.refresh();
-            scrim.postDelayed(this, 1000);
-        }
-    };
 
     SettingsMenu(LauncherActivity act, FrameLayout root) {
         this.act = act;
@@ -44,7 +38,7 @@ class SettingsMenu {
         scrim.setClickable(true);
         scrim.setOnClickListener(v -> hide());
         root.addView(scrim, new FrameLayout.LayoutParams(-1, -1));
-        scrim.postDelayed(trackerTick, 1000);
+
         // the panel was resized while the menu is open: rebuild it to fit
         scrim.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             if (shown() && (r - l != or - ol || b - t != ob - ot)) v.post(this::show);
@@ -87,7 +81,6 @@ class SettingsMenu {
     void hide() {
         // first run: the welcome page stays until a choice is made; launcher off: the tracker IS the home screen
         if (!Features.onboarded(act)) { openPage(TrackerPages.PAGE_WELCOME); return; }
-        if (!Features.launcher(act)) { if (page != TrackerPages.PAGE_TODAY || !shown()) openPage(TrackerPages.PAGE_TODAY); return; }
         scrim.setVisibility(View.GONE); scrim.removeAllViews(); scroll = null; page = 0; shownPage = -1;
     }
 
@@ -129,8 +122,7 @@ class SettingsMenu {
 
         // title row
         LinearLayout tr = row();
-        boolean home = page == TrackerPages.PAGE_TODAY && !Features.launcher(act);   // the tracker as the home screen
-        int backTo = page == 1 ? 0 : page == TrackerPages.PAGE_HISTORY ? TrackerPages.PAGE_TODAY : -1;
+        int backTo = page == 1 ? 0 : -1;
         if (backTo >= 0) {
             TextView back = chip("‹ Back", false); back.setOnClickListener(v -> openPage(backTo)); tr.addView(back);
             TextView sp = text("", 4, PINK); sp.setLayoutParams(new LinearLayout.LayoutParams(dp(8), 1)); tr.addView(sp);
@@ -138,15 +130,11 @@ class SettingsMenu {
         String[] titles = {"Tidepool settings", "Wireless debugging", "Calorie tracker", "History", "Welcome to Tidepool 🐉"};
         TextView title = text(titles[Math.max(0, Math.min(titles.length - 1, page))], 16, PINK); title.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         tr.addView(title);
-        if (home) {   // tracker home: the gear goes to settings
-            TextView gear = chip("⚙", false); gear.setOnClickListener(v -> openPage(0)); tr.addView(gear);
-        } else if (page != TrackerPages.PAGE_WELCOME) {
+        if (page != TrackerPages.PAGE_WELCOME) {
             TextView close = chip("✕", false); close.setOnClickListener(v -> hide()); tr.addView(close);
         }
         card.addView(tr);
         if (page == 1) { adbGuide(); scrim.setVisibility(View.VISIBLE); return; }
-        if (page == TrackerPages.PAGE_TODAY) { tp.today(); scrim.setVisibility(View.VISIBLE); return; }
-        if (page == TrackerPages.PAGE_HISTORY) { tp.history(); scrim.setVisibility(View.VISIBLE); return; }
         if (page == TrackerPages.PAGE_WELCOME) { tp.welcome(); scrim.setVisibility(View.VISIBLE); return; }
 
         // features: two switches (onboarding sets them); at least one stays on
@@ -157,7 +145,7 @@ class SettingsMenu {
         if (ft) {
             Flow tf = flow();
             TextView open = chip("🔥 Calorie tracker ›", false);
-            open.setOnClickListener(v -> openPage(TrackerPages.PAGE_TODAY));
+            open.setOnClickListener(v -> act.openTracker());
             tf.addView(open);
             card.addView(tf);
         }
@@ -197,6 +185,12 @@ class SettingsMenu {
         choice("Apps without Store art", new String[]{"Fill", "Small icon"}, ui().getBoolean("icon_fill", true) ? 0 : 1,
                 i -> { ui().edit().putBoolean("icon_fill", i == 0).commit(); act.reloadApps(); });
         choice("Sort", Apps.SORT_NAMES, ui().getInt("sort", Apps.SORT_AZ), i -> { ui().edit().putInt("sort", i).apply(); act.resort(); });
+
+        // the calorie tracker's own settings (its screen is for looking, this is for changing)
+        if (ft) {
+            section("Calorie tracker");
+            tp.trackerSettings();
+        }
 
         // background tint: hue / strength / brightness, live
         section("Background tint");

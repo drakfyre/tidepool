@@ -67,6 +67,7 @@ public class LauncherActivity extends Activity {
         applySettings();
         gl.setRenderer(pool);
         root.addView(gl);
+        tracker = new TrackerScreen(this, root);   // over the water, under the top buttons and the gear menu
         status = new TextView(this);
         status.setTextColor(0xffffffff);
         status.setTextSize(12);
@@ -109,7 +110,7 @@ public class LauncherActivity extends Activity {
         android.graphics.drawable.GradientDrawable bg3 = new android.graphics.drawable.GradientDrawable();
         bg3.setColor(0x664f2640); bg3.setCornerRadius(40); bg3.setStroke(2, 0x99ff7fbf);
         kcalBtn.setBackground(bg3);
-        kcalBtn.setOnClickListener(v -> menu.openPage(TrackerPages.PAGE_TODAY));
+        kcalBtn.setOnClickListener(v -> { if (tracker.open) closeTracker(); else openTracker(); });
         FrameLayout.LayoutParams kl = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT, android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL);
         kl.setMargins(0, 30, 0, 0);
@@ -573,6 +574,8 @@ public class LauncherActivity extends Activity {
                     getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("onboarded", false).commit();
                     menu.openPage(TrackerPages.PAGE_WELCOME);
                 });
+                if (i.hasExtra("tracker")) runOnUiThread(() -> { if (i.getBooleanExtra("tracker", true)) openTracker(); else closeTracker(); });   // debug: = the pill
+                if (i.hasExtra("tracker_view")) runOnUiThread(() -> { tracker.dayKey = i.hasExtra("tracker_day") ? i.getStringExtra("tracker_day") : tracker.dayKey; tracker.show(i.getIntExtra("tracker_view", 0)); });
                 if (i.hasExtra("menu_page")) runOnUiThread(() -> { if (!menu.shown()) menu.show(); menu.openPage(i.getIntExtra("menu_page", 0)); });
                 if (i.hasExtra("menu_scroll")) runOnUiThread(() -> {   // debug: set (>= 0) or just report the gear menu's scroll
                     int y = i.getIntExtra("menu_scroll", -1);
@@ -698,6 +701,33 @@ public class LauncherActivity extends Activity {
     }
 
     TextView kcalBtn;
+    TrackerScreen tracker;
+
+    /** The tiles sink into the water and the tracker screen rises from where they were. */
+    void openTracker() {
+        if (!Features.tracking(this) || tracker.open) return;
+        pool.tilesDown = true;
+        if (menu.shown()) menu.hide();
+        tracker.open(Features.launcher(this));   // (launcher off: it's simply there)
+        log("TRACKER screen open");
+    }
+
+    /** Back to the tiles (they rise again). With the launcher off the tracker IS home, so it stays. */
+    void closeTracker() {
+        if (!tracker.open || !Features.launcher(this)) return;
+        tracker.close();
+        pool.tilesDown = false;
+        gl.queueEvent(() -> pool.riseT0 = pool.t);
+        log("TRACKER screen closed");
+    }
+
+    /** Make the screen match the switches (after onboarding / a Features change / resume). */
+    void syncTrackerScreen() {
+        if (Features.tracking(this) && !Features.launcher(this)) { if (!tracker.open) { pool.tilesDown = true; tracker.open(false); } }
+        else if (!Features.tracking(this) && tracker.open) { tracker.close(); pool.tilesDown = false; }
+        else if (tracker.open) tracker.open(false);   // refresh (e.g. the ‹ Apps button after the launcher came back)
+    }
+
     /** Refreshes the calorie pill every 2 s (shown when both the launcher and tracking are on). */
     final Runnable kcalTick = new Runnable() {
         public void run() {
@@ -717,6 +747,7 @@ public class LauncherActivity extends Activity {
         String note = Features.set(this, launcher, tracking, fromLauncherSwitch);
         if (note != null) android.widget.Toast.makeText(this, note, android.widget.Toast.LENGTH_LONG).show();
         afterFeatures();
+        syncTrackerScreen();
         menu.show();
     }
 
@@ -725,8 +756,9 @@ public class LauncherActivity extends Activity {
         log("ONBOARDING launcher=" + launcher + " tracking=" + tracking);
         Features.set(this, launcher, tracking, true);
         afterFeatures();
-        if (tracking && !launcher) menu.openPage(TrackerPages.PAGE_TODAY);
-        else menu.hide();
+        menu.hide();
+        if (tracking && !launcher) syncTrackerScreen();
+        else if (tracking) gl.postDelayed(this::openTracker, 900);   // Both: show the tracker once, the ‹ Apps button takes you to the tiles
     }
 
     void afterFeatures() {
@@ -882,9 +914,9 @@ public class LauncherActivity extends Activity {
         panelOpen = true;
         new FilePrefs(this, "panel").edit().putBoolean("open", true).commit();   // for the ":tracker" process
         if (menu != null && menu.shown()) menu.show();   // back from a Settings page: refresh Permissions
-        // first run: the welcome page; launcher off: the calorie tracker is the home screen
-        if (menu != null && (!Features.onboarded(this) || !Features.launcher(this)) && !menu.shown())
-            gl.post(() -> menu.hide());   // hide() routes to the welcome / tracker page
+        // first run: the welcome page; launcher off: the calorie tracker screen is home
+        if (menu != null && !Features.onboarded(this) && !menu.shown()) gl.post(() -> menu.hide());   // hide() routes to the welcome page
+        if (tracker != null && Features.onboarded(this)) syncTrackerScreen();
         Updater.listener = () -> runOnUiThread(() -> { if (menu != null && menu.shown()) menu.show(); });
         TidepoolService.start(this);  // resident notification (if the service is on); re-posted if it was swiped away
         gl.removeCallbacks(panelUpdateTick);

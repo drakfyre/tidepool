@@ -1100,7 +1100,12 @@ public class Pool implements GLSurfaceView.Renderer {
         return best;
     }
 
+    /** The calorie tracker screen is up: every tile sinks under the water (and rises again when it closes). */
+    volatile boolean tilesDown = false;
+    float downAmt = 0;
+
     void animate(float dt) {
+        downAmt += ((tilesDown ? 1 : 0) - downAmt) * (1 - (float) Math.exp(-dt * (tilesDown ? 3.2f : 2.6f)));
         if (!dragging) {
             scroll += vel * dt;
             vel *= (float) Math.exp(-dt * 3.0f);
@@ -1237,6 +1242,9 @@ public class Pool implements GLSurfaceView.Renderer {
             boolean wide = apps.list.get(i).wide;
             float y = drumR * (float) Math.sin(th);
             float z = pop - drumR * (1 - (float) Math.cos(th));
+            // tracker screen up: sink below the surface, staggered from the centre outwards (splashes + bubbles for free)
+            float dk = Math.max(0, Math.min(1, downAmt * 1.35f - 0.035f * Math.abs(x / pitch) - 0.025f * Math.abs(tPos[i] - scroll)));
+            z -= dk * dk * (0.14f + size * 1.1f);
             // entrance: rise out of the water, staggered from the centre outwards
             float delay = 0.05f * Math.abs(tPos[i] - scroll) + 0.035f * Math.abs(x / pitch);
             float r = Math.max(0, Math.min(1, (t - riseT0 - delay) / 0.7f));
