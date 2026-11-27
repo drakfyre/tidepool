@@ -15,6 +15,7 @@ import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.example.stereowindow.HeadTracker;
@@ -118,6 +119,7 @@ public class LauncherActivity extends Activity {
         kcalBtn.post(kcalTick);
         updateBgBtn();
         menu = new SettingsMenu(this, root);
+        buildSortBar(root);
         setContentView(root);
 
         if (checkSelfPermission("android.permission.CAMERA") != 0
@@ -456,6 +458,65 @@ public class LauncherActivity extends Activity {
     }
 
     /** New sort order: tiles sink and rise again in the new order. */
+    // ---------------------------------------------------------------- sort bar (bottom of the panel)
+    android.widget.HorizontalScrollView sortBar;
+    final TextView[] sortChips = new TextView[Apps.SORT_NAMES.length];
+
+    /** The sort buttons along the bottom (under the gear menu's scrim; scrolls sideways on a narrow panel). */
+    void buildSortBar(FrameLayout root) {
+        sortBar = new android.widget.HorizontalScrollView(this);
+        sortBar.setHorizontalScrollBarEnabled(false);
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(android.view.Gravity.CENTER);
+        for (int i = 0; i < sortChips.length; i++) {
+            final int k = i;
+            TextView c = new TextView(this);
+            c.setText(Apps.SORT_NAMES[i]);
+            c.setTextSize(12);
+            c.setPadding(24, 8, 24, 10);
+            c.setOnClickListener(v -> setSort(k));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.setMargins(6, 0, 6, 0);
+            row.addView(c, lp);
+            sortChips[i] = c;
+        }
+        sortBar.addView(row);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT, android.view.Gravity.BOTTOM | android.view.Gravity.CENTER_HORIZONTAL);
+        lp.setMargins(30, 0, 30, 26);
+        root.addView(sortBar, root.indexOfChild(menu.scrim), lp);   // below the menu
+        updateSortBar();
+    }
+
+    void setSort(int mode) {
+        if (mode == getSharedPreferences("ui", MODE_PRIVATE).getInt("sort", Apps.SORT_AZ)) return;
+        getSharedPreferences("ui", MODE_PRIVATE).edit().putInt("sort", mode).apply();
+        updateSortBar();
+        resort();
+    }
+
+    /** Highlight the current sort; hidden when there are no tiles to sort (tracker screen up / launcher off). */
+    void updateSortBar() {
+        if (sortBar == null) return;
+        int cur = getSharedPreferences("ui", MODE_PRIVATE).getInt("sort", Apps.SORT_AZ);
+        for (int i = 0; i < sortChips.length; i++) {
+            boolean on = i == cur;
+            android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+            g.setCornerRadius(40);
+            g.setColor(on ? 0xcc8a4fb8 : 0x6633264f);
+            g.setStroke(2, on ? 0xffffb3d9 : 0x99ffb3d9);
+            sortChips[i].setBackground(g);
+            sortChips[i].setTextColor(on ? 0xffffffff : 0xfff4e8ff);
+        }
+        boolean show = Features.launcher(this) && (tracker == null || !tracker.open);
+        if (show && sortBar.getVisibility() != View.VISIBLE) {
+            sortBar.setAlpha(0); sortBar.setVisibility(View.VISIBLE);
+            sortBar.animate().alpha(1).setStartDelay(500).setDuration(400).start();
+        } else if (!show && sortBar.getVisibility() == View.VISIBLE) {
+            sortBar.animate().alpha(0).setStartDelay(0).setDuration(250).withEndAction(() -> sortBar.setVisibility(View.GONE)).start();
+        }
+    }
+
     void resort() {
         log("SORT " + Apps.SORT_NAMES[getSharedPreferences("ui", MODE_PRIVATE).getInt("sort", 0)]);
         gl.queueEvent(pool::holdForReload);   // sink and stay under until the reload lands
@@ -532,7 +593,7 @@ public class LauncherActivity extends Activity {
                         bm.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, o); log("UISHOT saved");
                     } catch (Exception ex) { log("UISHOT failed " + ex); }
                 });
-                if (i.hasExtra("sort")) { getSharedPreferences("ui", MODE_PRIVATE).edit().putInt("sort", i.getIntExtra("sort", 0)).apply(); runOnUiThread(LauncherActivity.this::resort); }
+                if (i.hasExtra("sort")) runOnUiThread(() -> setSort(i.getIntExtra("sort", 0)));
                 if (i.hasExtra("evlog")) evLog = i.getBooleanExtra("evlog", false);
                 if (i.hasExtra("rawfix")) { rawFix = i.getBooleanExtra("rawfix", true); log("RAWSPACE fix " + (rawFix ? "on" : "off") + " " + rawSpace.info()); }
                 if (i.hasExtra("rawinfo")) log("RAWSPACE " + rawSpace.info());
@@ -720,6 +781,7 @@ public class LauncherActivity extends Activity {
         pool.tilesDown = true;
         if (menu.shown()) menu.hide();
         tracker.open(Features.launcher(this));   // (launcher off: it's simply there)
+        updateSortBar();
         log("TRACKER screen open");
     }
 
@@ -729,6 +791,7 @@ public class LauncherActivity extends Activity {
         tracker.close();
         pool.tilesDown = false;
         gl.queueEvent(() -> pool.riseT0 = pool.t);
+        updateSortBar();
         log("TRACKER screen closed");
     }
 
@@ -737,6 +800,7 @@ public class LauncherActivity extends Activity {
         if (Features.tracking(this) && !Features.launcher(this)) { if (!tracker.open) { pool.tilesDown = true; tracker.open(false); } }
         else if (!Features.tracking(this) && tracker.open) { tracker.close(); pool.tilesDown = false; }
         else if (tracker.open) tracker.open(false);   // refresh (e.g. the ‹ Apps button after the launcher came back)
+        updateSortBar();
     }
 
     /** Refreshes the calorie pill every 2 s (shown when both the launcher and tracking are on). */
