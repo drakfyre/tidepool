@@ -404,6 +404,7 @@ public class LauncherActivity extends Activity {
                 if (i.hasExtra("chrome")) pool.chrome = i.getFloatExtra("chrome", 1);
                 if (i.hasExtra("glow")) pool.bevelGlow = i.getFloatExtra("glow", 1);
                 if (i.hasExtra("skip")) pool.skip = i.getIntExtra("skip", 0);
+                if (i.hasExtra("wet")) pool.wetFx = i.getBooleanExtra("wet", true);
                 if (i.hasExtra("tap_amp")) pool.tapStrength = i.getFloatExtra("tap_amp", 2f);
                 if (i.hasExtra("tap_scale")) pool.tapScale = i.getFloatExtra("tap_scale", 1.7f);
                 if (i.hasExtra("sound") && sounds != null) sounds.volume = i.getFloatExtra("sound", 0.7f);

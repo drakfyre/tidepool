@@ -80,6 +80,7 @@ public class Pool implements GLSurfaceView.Renderer {
     float riseT0 = -10;                          // entrance: tiles rise out of the water
     int launching = -1;
     float[] prevZ = new float[0];
+    float[] wetT0 = new float[0];   // when each tile last came up out of the water (beads run off it)
     int[] tRow = new int[0];
     float[] tX = new float[0];
     float[] visHalf = new float[256];   // picking: half-width of each visible tile (local units)   // last frame's z per tile, to catch it crossing the surface
@@ -393,6 +394,42 @@ public class Pool implements GLSurfaceView.Renderer {
         "    col += uGlow * vec3(0.35, 0.92, 1.0) * (band*0.16 + edge*0.42 + halo*0.2 + band*smoothstep(uBevel*0.6, 0., dg)*0.18) * sh; }\n" +
         "  o = vec4(col, 1.); }\n";
 
+    /** Water on a tile that just came out of the pool (uv space: y runs DOWN the face). T = seconds since it
+     *  surfaced. A film drains off downward with a wavy edge, leaving beads that wobble, then slide off
+     *  (accelerating, stretched into teardrops, with a short wet trail). Each bead is a tiny lens: it shows
+     *  the art behind it flipped. Out: uv offset, glint, wetness, bead edge. */
+    static final String WET_FN =
+        "float hs1(float n){ return fract(sin(n*127.1)*43758.5453); }\n" +
+        "void wetFx(vec2 uv, float T, out vec2 off, out float hl, out float wet, out float rim){\n" +
+        "  off = vec2(0.); hl = 0.; wet = 0.; rim = 0.;\n" +
+        "  vec2 p = vec2(uv.x*uAspect, uv.y);\n" +
+        "  float edge = T*2.4 - 0.12 + 0.035*sin(p.x*23. + 1.7) + 0.02*sin(p.x*51. + 0.4);\n" +     // film's top edge sinks
+        "  float film = smoothstep(edge - 0.025, edge + 0.025, p.y) * smoothstep(0.75, 0.45, T);\n" +
+        "  wet = film*0.75; off += film*0.004*vec2(sin(p.y*40. - T*20.), cos(p.x*37. + T*15.));\n" +
+        "  hl += film*smoothstep(0.03, 0., abs(p.y - edge))*0.35;\n" +                                  // bright meniscus line
+        "  const float CW = 0.11; float c = floor(p.x/CW);\n" +
+        "  float alive = smoothstep(2.4, 1.7, T);\n" +
+        "  for (int k = 0; k < 4; k++) {\n" +
+        "    float s = c*7.31 + float(k)*1.93 + 3.;\n" +
+        "    float h1 = hs1(s), h2 = hs1(s + 0.37), h3 = hs1(s + 0.71), h4 = hs1(s + 0.93);\n" +
+        "    float r = 0.014 + h2*0.02;\n" +
+        "    float x = (c + 0.5 + (h1 - 0.5)*0.3)*CW;\n" +
+        "    float y0 = 0.05 + h3*0.85, td = 0.3 + h4*0.55, a = 2.5 + h1*5.5;\n" +
+        "    if (p.y < y0 - 0.06) continue;\n" +                                    // above where it started: nothing
+        "    float tt = max(T - td, 0.);\n" +
+        "    float y = y0 + 0.5*a*tt*tt + 0.003*sin(T*31. + s)*(1. - step(td, T));\n" +   // wobbles, then slides
+        "    float st = 1. + min(a*tt*0.35, 1.2);\n" +                             // the faster, the longer
+        "    vec2 d = vec2(p.x - x, p.y - y); d.y /= d.y < 0. ? st*1.5 : 1.;\n" +  // round head, tail stretched up
+        "    float q = length(d)/r;\n" +
+        "    if (q < 1.) { float z = sqrt(1. - q*q);\n" +
+        "      off -= d*1.7*alive;\n" +                                             // lens: flipped image of the art
+        "      hl += (smoothstep(0.5, 0.0, length(d/r - vec2(-0.35, -0.4)))*0.9 + smoothstep(0.7, 1.0, q)*0.2)*alive;\n" +
+        "      rim = max(rim, smoothstep(0.55, 1.0, q)*(1. - smoothstep(0.92, 1.0, q)*0.5)*alive); wet = max(wet, alive); }\n" +
+        "    else if (p.y > y0 && p.y < y && abs(p.x - x) < r*0.35) {\n" +          // its trail, drying fast
+        "      float age = tt - sqrt(2.*(p.y - y0)/a); float w = 1. - abs(p.x - x)/(r*0.35);\n" +
+        "      float tr = exp(-age*7.)*w*alive; wet = max(wet, tr*0.6); hl += tr*w*0.1; off.x += (p.x - x)*0.4*tr; }\n" +
+        "  } }\n";
+
     static final String TILE_VS =
         "#version 300 es\n" +
         "layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNrm; layout(location=2) in vec2 aUV;\n" +
@@ -404,8 +441,8 @@ public class Pool implements GLSurfaceView.Renderer {
         "#version 300 es\nprecision highp float;\n" +
         "in vec3 vW; in vec3 vN; in vec2 vUV; in float vFront; out vec4 o;\n" +
         "uniform sampler2D uAtlas, uCam; uniform vec4 uCell; uniform vec3 uEye, uColor;\n" +
-        "uniform float uTime, uHover, uHasCam, uAlpha, uRefl, uChrome;\n" +
-        NOISE_FN + HM_FN +
+        "uniform float uTime, uHover, uHasCam, uAlpha, uRefl, uChrome, uWet, uAspect;\n" +
+        NOISE_FN + HM_FN + WET_FN +
         // shiny trophy environment (N64 Mario Kart chrome): bright sky + puffy clouds, glowing pink-gold
         // horizon, warm checkered ground, a sun glint. R = reflection direction in window space.
         "vec3 envMap(vec3 R){ R = normalize(R); float y = R.y;\n" +
@@ -435,6 +472,11 @@ public class Pool implements GLSurfaceView.Renderer {
         "  if (depth > 0. || uRefl > 0.5) uv += sl * (uRefl > 0.5 ? 0.35 : 0.12) * smoothstep(0., 0.004, max(depth, uRefl))\n" +
         "                       + vec2(sin(vW.y*190. + uTime*2.7), cos(vW.x*170. + uTime*2.3)) * 0.006 * sub;\n" +
         "  bool front = vFront > 0.99;\n" +
+        "  vec2 wOff = vec2(0.); float wHl = 0., wWet = 0., wRim = 0.;\n" +
+        "  if (uWet < 2.5 && uRefl < 0.5 && sub < 0.999) {\n" +          // just came out of the water: still wet
+        "    wetFx(vUV, uWet, wOff, wHl, wWet, wRim); float dry = 1. - sub;\n" +
+        "    if (!front) { wOff = vec2(0.); wHl *= 0.5; wRim = 0.; }\n" +  // the bevel just gets the film's sheen
+        "    wOff *= dry; wHl *= dry; wWet *= dry; wRim *= dry; uv += wOff; }\n" +
         "  vec3 face = texture(uAtlas, uCell.xy + clamp(uv, 0.002, 0.998)*uCell.zw).rgb;\n" +
         "  vec3 L = normalize(vec3(-0.35, 0.65, 0.7));\n" +
         "  float diff = max(dot(n, L), 0.);\n" +
@@ -450,6 +492,8 @@ public class Pool implements GLSurfaceView.Renderer {
         "  if (!front && uHasCam > 0.5) c += (1. - 0.7*uChrome) * texture(uCam, clamp(0.5 + n.xy*0.42, 0.02, 0.98)).rgb * 0.35;\n" +
         "  c += spec*(front ? 0.18 : 0.7) + fres*mix(uColor, vec3(1.), 0.5)*0.35;\n" +
         "  c += uHover * (0.07 + fres*0.6) * mix(uColor, vec3(1.), 0.35);\n" +
+        // wet: a touch darker + glossier, beads with a dark edge and a bright glint
+        "  if (wWet + wHl > 0.) { c *= 1. - 0.14*wWet - 0.22*wRim; c += wWet*(spec*0.6 + fres*0.25 + 0.035) + wHl*vec3(0.95, 1.0, 1.0); }\n" +
         // underwater: bluer, darker, caustic shimmer, then gone
         // classic iterated caustic network (organic, no grid)
         "  if (sub > 0.001 && uRefl < 0.5) {\n" +
@@ -1105,6 +1149,7 @@ public class Pool implements GLSurfaceView.Renderer {
         ArrayList<float[]> draws = new ArrayList<>();   // {index, z, model...}
         int vis = 0;
         if (recordVis && prevZ.length != n) { prevZ = new float[n]; java.util.Arrays.fill(prevZ, Float.NaN); }
+        if (wetT0.length != n) { wetT0 = new float[n]; java.util.Arrays.fill(wetT0, -99); }
         java.util.HashMap<Integer, float[]> cross = recordVis ? new java.util.HashMap<>() : null;   // row*2+dir -> minx,maxx,y,z,speed
         for (int i = 0; i < n; i++) {
             if (i >= tRow.length) break;
@@ -1140,6 +1185,7 @@ public class Pool implements GLSurfaceView.Renderer {
             if (recordVis) {   // did it just pass through the water surface?
                 float pz = prevZ[i];
                 if (!Float.isNaN(pz) && (pz >= 0) != (z >= 0) && !(launchHold && i == launching)) {
+                    if (z >= 0) wetT0[i] = t;   // surfaced: wet
                     int key = row * 2 + (z < 0 ? 1 : 0);
                     float[] c = cross.get(key);
                     float sp = Math.abs(z - pz) / Math.max(1e-3f, curDt);
@@ -1177,7 +1223,7 @@ public class Pool implements GLSurfaceView.Renderer {
         GLES30.glUseProgram(tileProg);
         int uMVP = U(tileProg, "uMVP"), uModel = U(tileProg, "uModel");
         int uCell = U(tileProg, "uCell"), uColor = U(tileProg, "uColor");
-        int uHover = U(tileProg, "uHover");
+        int uHover = U(tileProg, "uHover"), uWet = U(tileProg, "uWet"), uAspect = U(tileProg, "uAspect");
         GLES30.glUniform3f(U(tileProg, "uEye"), ex, ey, ez);
         GLES30.glUniform1f(U(tileProg, "uTime"), t);
         GLES30.glUniform1f(U(tileProg, "uAlpha"), 1);
@@ -1229,6 +1275,8 @@ public class Pool implements GLSurfaceView.Renderer {
             int c = app.color;
             GLES30.glUniform3f(uColor, ((c >> 16) & 255) / 255f, ((c >> 8) & 255) / 255f, (c & 255) / 255f);
             GLES30.glUniform1f(uHover, hoverAmt[i]);
+            GLES30.glUniform1f(uWet, wetFx ? t - wetT0[i] : 99);
+            GLES30.glUniform1f(uAspect, app.wide ? Apps.WIDE_ASPECT : 1);
             (app.wide ? tileWide : tile).draw();
         }
         GLES30.glDisable(GLES30.GL_BLEND);
@@ -1358,6 +1406,7 @@ public class Pool implements GLSurfaceView.Renderer {
     }
 
     volatile float waterTint = 1f;
+    volatile boolean wetFx = true;   // beads running off surfacing tiles (--ez wet false)
     volatile float tapStrength = 2.0f, tapScale = 1.7f;   // ripple from touching the water (tune: --ef tap_amp F --ef tap_scale F)
     volatile float chrome = 1f;   // trophy chrome on the tiles (tune: --ef chrome F, 0 = off)
     volatile float camAmp = 0.5f, bevelGlow = 1f;   // tune: --ef amp F --ef glow F   // Caribbean tint strength (tune: --ef tint F)

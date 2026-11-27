@@ -10,6 +10,8 @@ VR category, plus "Library (classic)") is a crystal tile on a rolodex drum float
   Coming back, all tiles rise out of the water again.
 - Drag up/down or thumbstick: spin the rolodex (rows sink at the top and bottom). Tap open water: ripple.
 - Long-press a tile: pin it to the top (star), again to unpin.
+- Tiles coming up out of the water are wet: a film drains down the face, leaving beads that wobble, then run off
+  as little lenses (flipped art) with short drying trails, all gone in ~2 s (WET_FN in Pool; `--ez wet false` to turn off).
 - Top-right button: tile style Wide art -> Square art -> Icons. Wide art (two-column tiles) comes from
   github.com/Anagan79Dev/LauncherIcons meta_landscape (what Quest Games Optimizer uses, 374x210);
   square art from the OculusDB store mirror (720x720). Both are cached FOREVER in /sdcard/Tidepool/art/<pkg>/
