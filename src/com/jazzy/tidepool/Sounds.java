@@ -17,7 +17,7 @@ class Sounds {
     final SoundPool pool;
     final int[] plops = new int[2];
     int diveId = 0;
-    final int[] sinks = new int[2], rises = new int[2];
+    final int[] sinks = new int[1], rises = new int[2];
     long lastSink = 0, lastRise = 0;
     volatile float rowVolume = 0.35f;   // tune: --ef row_sound F (rows sinking/rising while scrolling)
     final java.util.Set<Integer> ready = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
@@ -34,10 +34,8 @@ class Sounds {
             plops[0] = pool.load(ctx.getAssets().openFd("sounds/plop1.ogg"), 1);
             plops[1] = pool.load(ctx.getAssets().openFd("sounds/plop2.ogg"), 1);
             diveId = pool.load(ctx.getAssets().openFd("sounds/dive.ogg"), 1);
-            for (int k = 0; k < 2; k++) {
-                sinks[k] = pool.load(ctx.getAssets().openFd("sounds/sink" + (k + 1) + ".ogg"), 1);
-                rises[k] = pool.load(ctx.getAssets().openFd("sounds/rise" + (k + 1) + ".ogg"), 1);
-            }
+            sinks[0] = pool.load(ctx.getAssets().openFd("sounds/sink.ogg"), 1);   // one single ploop (Jazzy dropped the multi-ploop)
+            for (int k = 0; k < 2; k++) rises[k] = pool.load(ctx.getAssets().openFd("sounds/rise" + (k + 1) + ".ogg"), 1);
         } catch (Exception e) { Log.w(LauncherActivity.TAG, "sounds", e); }
     }
 
