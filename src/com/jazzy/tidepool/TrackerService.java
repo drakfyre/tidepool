@@ -110,13 +110,14 @@ public class TrackerService extends Service implements SensorEventListener, Moti
 
         sm = getSystemService(SensorManager.class);
         Sensor imu = sm.getDefaultSensor(HMD_IMU_TYPE);
-        if (imu == null) { state = "no_sensor"; writeLive(); return; }
+        if (imu == null) { noSensor("no_sensor"); return; }
         estimator = new MotionEstimator(this);
         // Sensor callbacks on the main looper; per-sample work is a few adds.
         boolean ok = sm.registerListener(this, imu, 20000, main);
         main.postDelayed(updateTick, 90_000);
         registerTestHook();
-        state = ok ? "tracking" : "sensor_failed";
+        if (!ok) { noSensor("sensor_failed"); return; }
+        state = "tracking";
         writeLive();
         Log.i(TAG, "service started: " + state);
     }
@@ -293,6 +294,11 @@ public class TrackerService extends Service implements SensorEventListener, Moti
         @Override public void onReceive(android.content.Context c, Intent in) {
             if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) == 0) return;
             if (in.getBooleanExtra("reset", false)) resetToday();
+            if (in.hasExtra("no_sensor")) {   // debug: act as if the headset had no motion sensor (until the tracker restarts)
+                if (sm != null) sm.unregisterListener(TrackerService.this);
+                noSensor("no_sensor");
+                return;
+            }
             testScreen = in.getBooleanExtra("screen", testScreen);
             int n = in.getIntExtra("epochs", 0);
             double enmo = in.getFloatExtra("enmo", 0), jitter = in.getFloatExtra("jitter", 0.01f);
@@ -302,6 +308,17 @@ public class TrackerService extends Service implements SensorEventListener, Moti
                 n, enmo, kcalToday, activeSecondsToday, wornSecondsToday, state));
         }
     };
+
+    /** No usable motion sensor (another headset, or Horizon changed it): say so instead of sitting at 0. */
+    private void noSensor(String why) {
+        state = why;
+        writeLive();
+        getSystemService(NotificationManager.class).notify(STATUS_ID, statusNotification());
+        registerTestHook();
+        Log.w(TAG, "service started without a motion sensor: " + why);
+    }
+
+    static boolean unavailable(String state) { return "no_sensor".equals(state) || "sensor_failed".equals(state); }
 
     private void registerTestHook() {
         android.content.IntentFilter f = new android.content.IntentFilter(TEST_ACTION);
@@ -344,9 +361,12 @@ public class TrackerService extends Service implements SensorEventListener, Moti
             b.setContentIntent(open);
             b.addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_view, "Open Tidepool", open).build());
         }
-        return b
+        if (unavailable(state)) b.setContentTitle("Tidepool: calorie tracking unavailable")
+            .setContentText("This headset's motion sensor isn't available to Tidepool · tap to open");
+        else b
             .setContentTitle(String.format(Locale.US, "Tidepool: %.0f / %.0f kcal today", kcalToday, settings.goalKcal))
-            .setContentText(String.format(Locale.US, "%d / %.0f active min · %s · tap to open Tidepool", activeSecondsToday / 60, settings.goalActiveMin, state.replace('_', ' ')))
+            .setContentText(String.format(Locale.US, "%d / %.0f active min · %s · tap to open Tidepool", activeSecondsToday / 60, settings.goalActiveMin, state.replace('_', ' ')));
+        return b
             .setCategory(Notification.CATEGORY_STATUS)
             .setShowWhen(false)
             .setSmallIcon(android.R.drawable.ic_menu_info_details)

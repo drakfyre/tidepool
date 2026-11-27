@@ -210,6 +210,7 @@ class SettingsMenu {
         // permissions: all grantable in the headset (popup or the real Android Settings page)
         section("Permissions");
         for (Permissions.Item it : Permissions.ITEMS) {
+            if (!Permissions.shown(act, it)) continue;
             boolean ok = it.check.ok(act);
             LinearLayout pr = row();
             LinearLayout col = new LinearLayout(act);

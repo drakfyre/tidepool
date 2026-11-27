@@ -91,9 +91,12 @@ final class Permissions {
         }
     }
 
+    /** The camera only matters where there's a room view (not on a Quest 2). */
+    static boolean shown(Context c, Item it) { return it != ITEMS[0] || Device.roomView(c); }
+
     static int missing(Context c) {
         int n = 0;
-        for (Item it : ITEMS) if (!it.check.ok(c)) n++;
+        for (Item it : ITEMS) if (shown(c, it) && !it.check.ok(c)) n++;
         return n;
     }
 }

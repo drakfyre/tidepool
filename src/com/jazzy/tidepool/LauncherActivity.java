@@ -56,6 +56,7 @@ public class LauncherActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         log("onCreate " + getIntent());
+        Device.applyDefaults(this);   // Quest 2: Effects start Off (once)
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
         gl = new GLSurfaceView(this);
@@ -122,7 +123,8 @@ public class LauncherActivity extends Activity {
         buildSortBar(root);
         setContentView(root);
 
-        if (checkSelfPermission("android.permission.CAMERA") != 0
+        if (!Device.roomView(this)) bgBtn.setVisibility(View.GONE);   // Quest 2: sea only, no Auto/Room/Sea button
+        else if (checkSelfPermission("android.permission.CAMERA") != 0
                 || checkSelfPermission("horizonos.permission.HEADSET_CAMERA") != 0)
             requestPermissions(new String[]{"android.permission.CAMERA", "horizonos.permission.HEADSET_CAMERA"}, 1);
 
@@ -335,7 +337,7 @@ public class LauncherActivity extends Activity {
     Thread ptThread;
     String ptErr = null;
 
-    int bgMode() { return getSharedPreferences("ui", MODE_PRIVATE).getInt("bg", 0); }
+    int bgMode() { return Device.roomView(this) ? getSharedPreferences("ui", MODE_PRIVATE).getInt("bg", 0) : 2; }   // Quest 2: sea only
 
     void setBg(int m) {
         getSharedPreferences("ui", MODE_PRIVATE).edit().putInt("bg", m).commit();
@@ -356,7 +358,7 @@ public class LauncherActivity extends Activity {
         pool.aquaTarget = sea ? 1 : 0;
         updateBgBtn();
         if (pool.cam == null || !resumed) return;
-        if (sea) gl.queueEvent(() -> { pool.cam.stop(); pool.camValid = false; });
+        if (sea || !Device.roomView(this)) gl.queueEvent(() -> { pool.cam.stop(); pool.camValid = false; });
         else pool.cam.start(this);
     }
 
@@ -375,7 +377,7 @@ public class LauncherActivity extends Activity {
     }
 
     void startPtWatch() {
-        if (ptRun) return;
+        if (ptRun || !Device.roomView(this)) return;   // no room view (Quest 2): nothing to watch
         ptRun = true;
         ptThread = new Thread(() -> {
             int last = -3;
@@ -612,6 +614,7 @@ public class LauncherActivity extends Activity {
                     gl.postDelayed(() -> log("SCROLL now " + pool.scroll + " vel " + pool.vel + " dragging " + pool.dragging), 1500);
                 }
                 if (i.hasExtra("wheel")) pool.wheel(i.getFloatExtra("wheel", 1));
+                if (i.hasExtra("fake_q2")) getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("fake_q2", i.getBooleanExtra("fake_q2", false)).remove("q2_defaults").commit();   // debug: act like a Quest 2 (next start)
                 if (i.hasExtra("hover_x")) { pool.hoverFx = i.getFloatExtra("hover_x", -1); pool.hoverFy = i.getFloatExtra("hover_y", 0.5f); }
                 if (i.hasExtra("resurface")) pool.resurface();
                 if (i.hasExtra("tint")) pool.waterTint = i.getFloatExtra("tint", 1);
@@ -857,7 +860,8 @@ public class LauncherActivity extends Activity {
             if (on) {
                 org.json.JSONObject o = TrackerStore.read(LauncherActivity.this, TrackerStore.LIVE);
                 double kcal = o.optDouble("kcal", 0), goal = o.optDouble("goal_kcal", 300);
-                kcalBtn.setText(String.format(java.util.Locale.US, "🔥 %.0f / %.0f", kcal, goal) + (kcal >= goal ? "  ✨" : ""));
+                if (TrackerService.unavailable(o.optString("state", ""))) kcalBtn.setText("🔥 ⚠ No sensor");
+                else kcalBtn.setText(String.format(java.util.Locale.US, "🔥 %.0f / %.0f", kcal, goal) + (kcal >= goal ? "  ✨" : ""));
             }
             kcalBtn.postDelayed(this, 2000);
         }

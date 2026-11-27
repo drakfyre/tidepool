@@ -200,10 +200,15 @@ final class TrackerScreen {
         long upd = l.optLong("updated_ms", 0);
         String st = l.optString("state", "");
         String state = !Features.tracking(act) ? "Calorie tracking is off (gear menu > Features)"
+                : TrackerService.unavailable(st) ? "⚠ Motion sensor not available"
                 : System.currentTimeMillis() - upd > 15_000 ? "Starting the tracker…"
                 : ("tracking".equals(st) ? (l.optBoolean("active", false) ? "Tracking · you're moving" : "Tracking") : st.replace('_', ' '))
                   + (s.paused ? " (paused)" : "") + "  ·  now: " + l.optString("app_label", "");
         content.addView(pad(text(state, 11, DIM), 6));
+        if (Features.tracking(act) && TrackerService.unavailable(st))
+            content.addView(pad(text("Tidepool can't count calories on this headset: it couldn't find the headset's "
+                    + "motion sensor, which the tracker needs. The launcher still works normally. If you think this "
+                    + "headset should be supported, please let us know on GitHub (drakfyre/tidepool).", 13, 0xffffc27a), 8));
 
         content.addView(section("This week"));
         content.addView(new WeekStrip(act, week()), new LinearLayout.LayoutParams(-1, dp(92)));

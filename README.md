@@ -5,6 +5,11 @@ glass is moving water over the refracted passthrough camera with a crystal bevel
 it, and every installed app (2D apps and Quest VR games, plus "Library (classic)") is a crystal tile on a
 rolodex drum floating out of the water. Out of passthrough, the room behind the glass becomes open sea.
 
+**Quest 2:** Tidepool runs there too, lighter: it's sea only (no camera for apps, so no Auto/Room/Sea button
+and no camera permission) and the Effects (wet tiles, fish, galaxy) start Off; turn them on in the gear menu if
+the headset keeps up. If a headset has no motion sensor the tracker can use, the kcal pill, tracker screen and
+notification say "motion sensor not available" instead of sitting at 0.
+
 How it pulls this off from an ordinary 2D panel: **[HORIZON-OS.md](HORIZON-OS.md)**, the Horizon OS tricks
 it uses (stereo panels, hidden OpenXR head tracking, the RAW window space, hidden-API access and more).
 
