@@ -160,6 +160,7 @@ public class Apps {
         sortList(ctx, pm, a.list);
         // draw the cells in sorted order
         int style = ctx.getSharedPreferences("ui", Context.MODE_PRIVATE).getInt("style", WIDE);
+        if (style == ICONS) style = SQUARE;   // no Icons-only mode any more: Store art + Fill / Small icon for the rest
         // Store-art mode, app without Store art: fill the tile with its icon like art (Jazzy's experiment) or the classic small icon
         boolean fillIcons = ctx.getSharedPreferences("ui", Context.MODE_PRIVATE).getBoolean("icon_fill", true);
         java.io.File artRoot = ArtCache.root(ctx);

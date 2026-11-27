@@ -36,13 +36,13 @@ app-op, Android asks you to tap to confirm instead.
 - Tiles coming up out of the water are wet: a film drains down the face, leaving beads that wobble, then run off
   as little lenses (flipped art) leaving rivulets like water on a camera lens (MGS2 style: soft streaks that smear the art
   down the run, bright edges, thin + fade), all gone in ~3 s (WET_FN in Pool; `--ez wet false` to turn off).
-- Tile art (gear menu > Tiles > Art): **Store art** or **Icons**. Store art is each app's square Store cover from
+- Tile art: each app's square Store cover from
   [OculusDB](https://oculusdb.rui2015.me) (720x720), an open API that mirrors Meta's Store. It's cached FOREVER in
   /sdcard/Tidepool/art/<pkg>/ (every version kept as kind-date-sha8.ext, newest wins; rechecked daily, misses weekly),
   together with OculusDB's record for the app (`oculusdb-<date>-<sha8>.json`: Store ID, names, publisher, image link;
   a new version only when those change; `oculusdb-raw.json` = the latest full response). Needs All files access
   (gear menu > Permissions), else it caches in the app's files/art.
-  Apps without Store art: **Fill** (default: the app's icon fills the tile like art) or **Small icon** (classic card).
+  Apps without Store art (gear menu > Tiles): **Fill** (default: the app's icon fills the tile like art) or **Small icon** (classic card).
 - **Background tint** (gear menu): colour (hue), strength (0 = none, 100% = the original Caribbean blue, up to
   300%) and brightness (50-150%) of the room or sea behind the water, live while dragging. The sea keeps its own
   blue at the defaults. The bevel glow follows it too (hue = colour, saturation = strength; 0% = white glow).
@@ -85,7 +85,7 @@ app-op, Android asks you to tap to confirm instead.
 - Sounds: CC0 recordings from OpenGameArt ([licenses/SOUNDS.md](licenses/SOUNDS.md)). OpenXR loader: Khronos, Apache 2.0.
 - The tile art itself belongs to each app's publisher (Meta Store artwork); Tidepool shows it only to label apps you
   have installed.
-- Privacy: with Store art on, the headset asks OculusDB for each installed app's record and cover (OculusDB logs
+- Privacy: the headset asks OculusDB for each installed app's record and cover (OculusDB logs
   visitors' IP, browser and pages; see its [privacy policy](https://oculusdb.rui2015.me/privacy)). Update checks
   contact GitHub. Nothing else leaves the headset; launch counts and settings stay on it.
 

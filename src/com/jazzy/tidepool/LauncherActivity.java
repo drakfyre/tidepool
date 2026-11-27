@@ -291,6 +291,7 @@ public class LauncherActivity extends Activity {
 
     int style() {
         int s = getSharedPreferences("ui", MODE_PRIVATE).getInt("style", Apps.SQUARE);
+        if (s == Apps.ICONS) return Apps.SQUARE;   // Icons-only mode was removed
         return s == Apps.WIDE && !ArtCache.WIDE_SOURCE ? Apps.SQUARE : s;   // no wide art source for now
     }
 
