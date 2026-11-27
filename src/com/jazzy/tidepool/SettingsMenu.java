@@ -428,7 +428,7 @@ class SettingsMenu {
 
     TextView chip(String s, boolean on) {
         TextView t = text(s, 13, on ? Color.WHITE : PINK);
-        t.setPadding(dp(12), dp(6), dp(12), dp(7));
+        t.setPadding(dp(8), dp(6), dp(8), dp(7));
         GradientDrawable g = new GradientDrawable();
         g.setCornerRadius(dp(16));
         g.setColor(on ? 0xcc8a4fb8 : 0x33ffffff);

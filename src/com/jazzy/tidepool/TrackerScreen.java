@@ -616,7 +616,7 @@ final class TrackerScreen {
 
     TextView chip(String s, boolean on) {
         TextView t = text(s, 13, on ? Color.WHITE : PINK);
-        t.setPadding(dp(12), dp(6), dp(12), dp(7));
+        t.setPadding(dp(8), dp(6), dp(8), dp(7));
         style(t, on);
         t.setClickable(true);
         return t;

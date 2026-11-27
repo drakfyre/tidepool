@@ -80,7 +80,7 @@ public class LauncherActivity extends Activity {
         styleBtn = new TextView(this);
         styleBtn.setTextColor(0xfff4e8ff);
         styleBtn.setTextSize(13);
-        styleBtn.setPadding(22, 8, 22, 10);
+        styleBtn.setPadding(13, 8, 13, 10);
         android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
         bg.setColor(0x6633264f); bg.setCornerRadius(40); bg.setStroke(2, 0x99ffb3d9);
         styleBtn.setBackground(bg);
@@ -94,7 +94,7 @@ public class LauncherActivity extends Activity {
         bgBtn = new TextView(this);
         bgBtn.setTextColor(0xfff4e8ff);
         bgBtn.setTextSize(13);
-        bgBtn.setPadding(22, 8, 22, 10);
+        bgBtn.setPadding(13, 8, 13, 10);
         android.graphics.drawable.GradientDrawable bg2 = new android.graphics.drawable.GradientDrawable();
         bg2.setColor(0x6624405f); bg2.setCornerRadius(40); bg2.setStroke(2, 0x9980e0ff);
         bgBtn.setBackground(bg2);
@@ -107,7 +107,7 @@ public class LauncherActivity extends Activity {
         kcalBtn = new TextView(this);
         kcalBtn.setTextColor(0xfff4e8ff);
         kcalBtn.setTextSize(13);
-        kcalBtn.setPadding(22, 8, 22, 10);
+        kcalBtn.setPadding(13, 8, 13, 10);
         android.graphics.drawable.GradientDrawable bg3 = new android.graphics.drawable.GradientDrawable();
         bg3.setColor(0x664f2640); bg3.setCornerRadius(40); bg3.setStroke(2, 0x99ff7fbf);
         kcalBtn.setBackground(bg3);
@@ -472,7 +472,7 @@ public class LauncherActivity extends Activity {
             c.setText(Apps.SORT_NAMES[k]);
             c.setTextSize(12);
             c.setSingleLine(true);
-            c.setPadding(24, 8, 24, 10);
+            c.setPadding(13, 8, 13, 10);
             c.setOnClickListener(v -> setSort(k));
             sortBar.addView(c);
             sortChips[k] = c;
