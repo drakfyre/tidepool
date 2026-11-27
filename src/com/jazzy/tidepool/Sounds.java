@@ -64,8 +64,8 @@ class Sounds {
 
     final ArrayList<Voice> voices = new ArrayList<>();
     final Random rnd = new Random();
-    volatile float volume = 0.7f;      // tune: --ef sound F (0 = silent)
-    volatile float rowVolume = 0.35f;  // tune: --ef row_sound F
+    volatile float volume = 0.5f;      // tune: --ef sound F (0 = silent); was 0.7 (Jazzy: a bit quieter)
+    volatile float rowVolume = 0.25f;  // tune: --ef row_sound F; was 0.35
     volatile float elevK = 2f;         // tune: --ef elev_k F: height cues exaggerated 2x (a panel spans only ~+-20 deg)
     volatile boolean running = true;
     long lastSink = 0, lastRise = 0;
