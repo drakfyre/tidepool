@@ -860,10 +860,16 @@ public class Pool implements GLSurfaceView.Renderer {
     void dragBy(float fy) {    // fy = fraction of the panel height, + = finger moved down
         float d = -fy * lastH / pitch;
         scroll += d;
-        dragVel = dragVel * 0.6f + (d / Math.max(1e-3f, curDt)) * 0.4f;
+        dragVel = dragVel * 0.6f + (d / Math.max(1e-3f, curDt)) * 0.4f;   // visual only (galaxy spin); the fling uses event times
     }
 
-    void dragEnd() { dragging = false; vel = Math.max(-25, Math.min(25, dragVel)); dragVel = 0; }
+    /** Finger lifted. vy = panel heights per second (from the touch events' own times, + = down). */
+    void dragEnd(float vy) {
+        dragging = false;
+        float v = -vy * lastH / pitch;                       // rows per second
+        vel = Math.max(-14, Math.min(14, v)); dragVel = 0;
+        Log.i(TAG, String.format("FLING %.2f rows/s (raw %.2f) from scroll %.2f", vel, v, scroll));
+    }
 
     void wheel(float d) { vel = Math.max(-14, Math.min(14, vel - d * 3.2f)); }
 
@@ -1114,7 +1120,7 @@ public class Pool implements GLSurfaceView.Renderer {
         double th = Math.atan2(eyeAvg[1], Math.max(0.1f, eyeAvg[2]));
         seaC = (float) Math.cos(th); seaS = (float) Math.sin(th);
         if (aqua <= 0) return;
-        aquarium.step(dt, t, lastW, lastH, ce);
+        if (fishOn) aquarium.step(dt, t, lastW, lastH, ce); else aquarium.liveN = 0;
         // now and then a stream of bubbles rises from somewhere below the window
         streamT -= dt;
         if (streamT <= 0 && streamLeft <= 0) {
@@ -1154,7 +1160,7 @@ public class Pool implements GLSurfaceView.Renderer {
         if (recordVis) gpu.begin(0);
         if ((sk & 1) == 0) drawWater(W, H, ex, ey, ez);
         if (recordVis) gpu.begin(1);
-        if ((sk & 2) == 0) aquarium.draw(vp, ex, ey, ez, t, aqua, seaC, seaS, W, H, 0.02f);
+        if ((sk & 2) == 0 && fishOn) aquarium.draw(vp, ex, ey, ez, t, aqua, seaC, seaS, W, H, 0.02f);
         if (recordVis) gpu.begin(2);
         if ((sk & 4) == 0) drawGalaxy(ex, ey, ez, H);
         if (recordVis) gpu.begin(3);
@@ -1463,7 +1469,7 @@ public class Pool implements GLSurfaceView.Renderer {
 
     static float asin(float v) { return (float) Math.asin(Math.max(-1, Math.min(1, v)));
     }
-    volatile boolean wetFx = true;
+    volatile boolean wetFx = true, fishOn = true;   // gear menu
     int wetRun = 0, wetSkipSub = 0;   // debug: tile draws running the bead shader / wet but skipped (fully under water)   // beads running off surfacing tiles (--ez wet false)
     volatile float tapStrength = 2.0f, tapScale = 1.7f;   // ripple from touching the water (tune: --ef tap_amp F --ef tap_scale F)
     volatile float chrome = 1f;   // trophy chrome on the tiles (tune: --ef chrome F, 0 = off)

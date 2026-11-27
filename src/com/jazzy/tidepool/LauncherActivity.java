@@ -64,6 +64,7 @@ public class LauncherActivity extends Activity {
         pool = new Pool();
         pool.act = this;
         sounds = new Sounds(this);
+        applySettings();
         gl.setRenderer(pool);
         root.addView(gl);
         status = new TextView(this);
@@ -81,7 +82,7 @@ public class LauncherActivity extends Activity {
         android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
         bg.setColor(0x6633264f); bg.setCornerRadius(40); bg.setStroke(2, 0x99ffb3d9);
         styleBtn.setBackground(bg);
-        styleBtn.setOnClickListener(v -> setStyle((style() + 1) % 3));
+        styleBtn.setOnClickListener(v -> menu.toggle());   // the gear: settings menu (art style lives in there now)
         FrameLayout.LayoutParams sl = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT, android.view.Gravity.TOP | android.view.Gravity.END);
         sl.setMargins(0, 30, 34, 0);
@@ -101,6 +102,7 @@ public class LauncherActivity extends Activity {
         bl.setMargins(34, 30, 0, 0);
         root.addView(bgBtn, bl);
         updateBgBtn();
+        menu = new SettingsMenu(this, root);
         setContentView(root);
 
         if (checkSelfPermission("android.permission.CAMERA") != 0
@@ -115,6 +117,7 @@ public class LauncherActivity extends Activity {
         applyStereo();
         gl.setOnTouchListener(touch);
         gl.setOnHoverListener((v, e) -> {
+            if (evLog) logEv("hover", e);
             int a = e.getActionMasked();
             if (a == MotionEvent.ACTION_HOVER_EXIT) { pool.hoverFx = -1; return true; }
             pool.hoverFy = e.getY() / Math.max(1, v.getHeight());
@@ -122,6 +125,7 @@ public class LauncherActivity extends Activity {
             return true;
         });
         gl.setOnGenericMotionListener((v, e) -> {   // thumbstick / wheel = scroll the rolodex
+            if (evLog) logEv("generic", e);
             if (e.getActionMasked() != MotionEvent.ACTION_SCROLL) return false;
             final float d = e.getAxisValue(MotionEvent.AXIS_VSCROLL);
             if (d == 0) return false;
@@ -138,11 +142,13 @@ public class LauncherActivity extends Activity {
         registerReceiver(tune, new IntentFilter(ACTION), Context.RECEIVER_EXPORTED);
         HeadTracker.start(this);
         gl.postDelayed(statusTick, 500);
-        // remember the panel size: restore it once at start, then save whenever Jazzy resizes
+        // open at the saved default size (gear menu: save / reset). The old auto-remembered size becomes it once.
         final View decor = getWindow().getDecorView();
         decor.post(() -> {
             android.content.SharedPreferences ui = getSharedPreferences("ui", MODE_PRIVATE);
-            int sw = ui.getInt("win_w", 0), sh = ui.getInt("win_h", 0);
+            if (!ui.contains("def_w") && ui.getInt("win_w", 0) > 0)
+                ui.edit().putInt("def_w", ui.getInt("win_w", 0)).putInt("def_h", ui.getInt("win_h", 0)).remove("win_w").remove("win_h").apply();
+            int sw = ui.getInt("def_w", 0), sh = ui.getInt("def_h", 0);
             log("SIZE at start " + decor.getWidth() + "x" + decor.getHeight() + (sw > 0 ? ", saved " + sw + "x" + sh : ", none saved"));
             if (sw > 200 && sh > 200 && (Math.abs(decor.getWidth() - sw) > 4 || Math.abs(decor.getHeight() - sh) > 4))
                 requestResize(sw, sh);
@@ -151,23 +157,47 @@ public class LauncherActivity extends Activity {
         decor.addOnLayoutChangeListener((v, l, t2, r, b2, ol, ot, or, ob) -> {
             if (!sizeWatch || (r - l == or - ol && b2 - t2 == ob - ot)) return;
             decor.removeCallbacks(saveSize);
-            decor.postDelayed(saveSize, 1200);                 // after the drag settles
+            // (no auto-save any more: "Save current size" in the gear menu)
         });
     }
 
     // ---------------------------------------------------------------- touch: tap / drag / long-press
     final View.OnTouchListener touch = new View.OnTouchListener() {
         float sx, sy, ly; boolean moved; long t0;
+        // recent (time, y) samples for the fling: velocity from the events' own timestamps, NOT per rendered frame
+        // (several events can land in one frame), and the last 35 ms before lift-off ignored (a hand pulling away
+        // from the panel can slip). Suspected cause of the "settles on completely different tiles" jump.
+        final long[] st = new long[48]; final float[] sy2 = new float[48]; int sn = 0;
+        void sample(MotionEvent e) {
+            for (int h = 0; h < e.getHistorySize(); h++) put(e.getHistoricalEventTime(h), e.getHistoricalY(h));
+            put(e.getEventTime(), e.getY());
+        }
+        void put(long t, float y) { st[sn % 48] = t; sy2[sn % 48] = y; sn++; }
+        /** px per second over ~[up-135 ms, up-35 ms]; 0 if not enough samples. */
+        float flingV(long up) {
+            int a = -1, b = -1;
+            for (int k = sn - 1; k >= Math.max(0, sn - 48); k--) {
+                long t = st[k % 48];
+                if (a < 0 && up - t >= 35) a = k;
+                if (a >= 0 && st[a % 48] - t >= 100) { b = k; break; }
+                if (a >= 0) b = k;
+            }
+            if (a < 0 || b < 0 || a == b) return 0;
+            long dt = st[a % 48] - st[b % 48];
+            return dt < 20 ? 0 : (sy2[a % 48] - sy2[b % 48]) * 1000f / dt;
+        }
         public boolean onTouch(View v, MotionEvent e) {
+            if (evLog) logEv("touch", e);
             final float fx = e.getX() / Math.max(1, v.getWidth()), fy = e.getY() / Math.max(1, v.getHeight());
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                    sx = e.getX(); sy = ly = e.getY(); moved = false; t0 = e.getEventTime();
+                    sx = e.getX(); sy = ly = e.getY(); moved = false; t0 = e.getEventTime(); sn = 0; sample(e);
                     pool.hoverFx = -1;
                     gl.queueEvent(() -> pool.press(fx, fy));
                     v.postDelayed(longPress, 650);
                     return true;
                 case MotionEvent.ACTION_MOVE:
+                    sample(e);
                     if (!moved && Math.hypot(e.getX() - sx, e.getY() - sy) > 14) {
                         moved = true;
                         v.removeCallbacks(longPress);
@@ -184,7 +214,10 @@ public class LauncherActivity extends Activity {
                     v.removeCallbacks(longPress);
                     final boolean tap = !moved && !longFired && e.getActionMasked() == MotionEvent.ACTION_UP;
                     longFired = false;
-                    if (moved) gl.queueEvent(pool::dragEnd);
+                    if (moved) {
+                        final float vy = e.getActionMasked() == MotionEvent.ACTION_UP ? flingV(e.getEventTime()) / Math.max(1, v.getHeight()) : 0;
+                        gl.queueEvent(() -> pool.dragEnd(vy));
+                    }
                     else gl.queueEvent(() -> pool.release(tap));
                     return true;
             }
@@ -192,6 +225,18 @@ public class LauncherActivity extends Activity {
         }
     };
     boolean longFired = false;
+    volatile boolean evLog = false;   // --ez evlog true: log every input event (debugging hand / direct touch)
+
+    void logEv(String kind, MotionEvent e) {
+        StringBuilder sb = new StringBuilder("EV ").append(kind).append(' ').append(MotionEvent.actionToString(e.getAction()))
+                .append(" src=0x").append(Integer.toHexString(e.getSource())).append(" dev=").append(e.getDeviceId())
+                .append(" n=").append(e.getPointerCount()).append(" btn=").append(e.getButtonState());
+        for (int k = 0; k < e.getPointerCount(); k++)
+            sb.append(String.format(" [id%d tool%d %.0f,%.0f p%.2f]", e.getPointerId(k), e.getToolType(k), e.getX(k), e.getY(k), e.getPressure(k)));
+        if (e.getActionMasked() == MotionEvent.ACTION_SCROLL) sb.append(" vs=").append(e.getAxisValue(MotionEvent.AXIS_VSCROLL));
+        sb.append(" t=").append(e.getEventTime() % 100000);
+        Log.i(TAG, sb.toString());
+    }
 
     /** Long-press a tile: pin it to the top (or unpin), with a splash. */
     final Runnable longPress = () -> {
@@ -254,7 +299,7 @@ public class LauncherActivity extends Activity {
         reloadApps();
     }
 
-    void updateStyleBtn() { styleBtn.setText(STYLE_NAMES[style()]); }
+    void updateStyleBtn() { styleBtn.setText("\u2699"); styleBtn.setTextSize(17); }
 
     // ---------------------------------------------------------------- background: room or sea
     // Fathom's own passthrough state: MrSystemService's dump has "[color:passthrough] ... Running:1" while
@@ -358,6 +403,8 @@ public class LauncherActivity extends Activity {
         Intent i = new Intent(Intent.ACTION_MAIN).setComponent(app.comp())
                 .addCategory(app.vr ? "com.oculus.intent.category.VR" : Intent.CATEGORY_LAUNCHER)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+        Apps.recordLaunch(this, app);
+        launchedSinceSort = true;
         if (dryLaunch) { log("LAUNCH (dry) " + app.comp().flattenToShortString()); gl.postDelayed(() -> gl.queueEvent(pool::resurface), 1500); return; }
         try {
             startActivity(i);
@@ -371,6 +418,44 @@ public class LauncherActivity extends Activity {
     }
     boolean dryLaunch = false;
     Sounds sounds;
+    SettingsMenu menu;
+    boolean launchedSinceSort = false;
+
+    // ---------------------------------------------------------------- settings (gear menu; prefs "ui")
+    void applySettings() {
+        android.content.SharedPreferences ui = getSharedPreferences("ui", MODE_PRIVATE);
+        if (sounds != null) sounds.volume = ui.getBoolean("mute", false) ? 0 : ui.getFloat("vol", 0.5f);
+        final boolean wet = ui.getBoolean("wet", true), fish = ui.getBoolean("fish", true);
+        final int sp = Math.max(0, Math.min(3, ui.getInt("spatial", 2)));
+        pool.wetFx = wet; pool.fishOn = fish;   // volatile fields: safe from the UI thread, even before the GL thread exists
+        pool.spatialOn = sp > 0; pool.spatialK = SettingsMenu.SPATIAL_K[sp];
+    }
+
+    /** New sort order: tiles sink and rise again in the new order. */
+    void resort() {
+        log("SORT " + Apps.SORT_NAMES[getSharedPreferences("ui", MODE_PRIVATE).getInt("sort", 0)]);
+        gl.queueEvent(() -> { pool.flare = Math.max(pool.flare, 0.6f); pool.riseT0 = pool.t + 0.35f; });
+        reloadApps();
+    }
+
+    String versionName() {
+        try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) { return "?"; }
+    }
+
+    // window size: the panel opens at a saved default (gear menu), else the manifest's standard 671 x 500 dp
+    void saveDefaultSize() {
+        View d = getWindow().getDecorView();
+        if (d.getWidth() < 200 || d.getHeight() < 200) return;
+        getSharedPreferences("ui", MODE_PRIVATE).edit().putInt("def_w", d.getWidth()).putInt("def_h", d.getHeight()).apply();
+        log("SIZE default saved " + d.getWidth() + "x" + d.getHeight());
+    }
+
+    void resetDefaultSize() {
+        getSharedPreferences("ui", MODE_PRIVATE).edit().remove("def_w").remove("def_h").apply();
+        float dn = getResources().getDisplayMetrics().density;
+        requestResize(Math.round(671 * dn), Math.round(500 * dn));
+        log("SIZE default reset");
+    }
 
     // ---------------------------------------------------------------- debug broadcast
     final BroadcastReceiver tune = new BroadcastReceiver() {
@@ -403,6 +488,28 @@ public class LauncherActivity extends Activity {
                 if (i.hasExtra("fish_refr")) pool.aquarium.refr = i.getFloatExtra("fish_refr", 0.065f);
                 if (i.hasExtra("chrome")) pool.chrome = i.getFloatExtra("chrome", 1);
                 if (i.hasExtra("glow")) pool.bevelGlow = i.getFloatExtra("glow", 1);
+                if (i.hasExtra("menu")) runOnUiThread(() -> menu.toggle());
+                if (i.hasExtra("evbench")) {   // debug: cost of the input logger per event (synthetic MOVE events)
+                    int n = i.getIntExtra("evbench", 2000);
+                    MotionEvent me = MotionEvent.obtain(0, 0, MotionEvent.ACTION_MOVE, 400, 300, 0);
+                    long t0 = System.nanoTime();
+                    for (int k = 0; k < n; k++) logEv("bench", me);
+                    long t1 = System.nanoTime();
+                    for (int k = 0; k < n; k++) { if (evLog && k < 0) logEv("bench", me); }   // logger off: the same check, no log
+                    long t2 = System.nanoTime();
+                    me.recycle();
+                    Log.i(TAG, String.format("EVBENCH %d events: logger on %.1f us/event, off %.3f us/event", n, (t1 - t0) / 1e3 / n, (t2 - t1) / 1e3 / n));
+                }
+                if (i.hasExtra("uishot")) runOnUiThread(() -> {   // debug: the Android UI layer (menu, buttons) -> files/ui.png
+                    View r = getWindow().getDecorView();
+                    android.graphics.Bitmap bm = android.graphics.Bitmap.createBitmap(r.getWidth(), r.getHeight(), android.graphics.Bitmap.Config.ARGB_8888);
+                    r.draw(new android.graphics.Canvas(bm));
+                    try (java.io.FileOutputStream o = new java.io.FileOutputStream(new java.io.File(getFilesDir(), "ui.png"))) {
+                        bm.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, o); log("UISHOT saved");
+                    } catch (Exception ex) { log("UISHOT failed " + ex); }
+                });
+                if (i.hasExtra("sort")) { getSharedPreferences("ui", MODE_PRIVATE).edit().putInt("sort", i.getIntExtra("sort", 0)).apply(); runOnUiThread(LauncherActivity.this::resort); }
+                if (i.hasExtra("evlog")) evLog = i.getBooleanExtra("evlog", false);
                 if (i.hasExtra("skip")) pool.skip = i.getIntExtra("skip", 0);
                 if (i.hasExtra("wet")) pool.wetFx = i.getBooleanExtra("wet", true);
                 if (i.hasExtra("tap_amp")) pool.tapStrength = i.getFloatExtra("tap_amp", 2f);
@@ -578,6 +685,7 @@ public class LauncherActivity extends Activity {
         startPtWatch();
         applyBg();
         gl.queueEvent(pool::resurface);
+        if (launchedSinceSort && getSharedPreferences("ui", MODE_PRIVATE).getInt("sort", 0) != Apps.SORT_AZ) { launchedSinceSort = false; reloadApps(); }
         gl.postDelayed(this::artSweep, 4000);
         log("onResume");
     }

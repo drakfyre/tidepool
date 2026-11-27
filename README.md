@@ -34,6 +34,20 @@ VR category, plus "Library (classic)") is a crystal tile on a rolodex drum float
   list. Started at boot and on every panel resume (which also brings it back if it was swiped away).
   Needs `pm grant com.jazzy.tidepool android.permission.POST_NOTIFICATIONS`.
 
+- **Gear menu** (top-right, 0.9): volume + mute, sound position strength (Off/Gentle/Normal/Strong), art style
+  (Wide/Square/Icons), sort (A to Z / Recently used / Most used / Recently installed; pins always first; launches
+  counted by Tidepool itself in prefs "usage"), wet tiles on/off, fish on/off, window size (save current as the
+  default / reset to the standard 671x500 dp). The panel no longer auto-remembers every resize. Top-left stays the
+  background button.
+
+## Known issues
+- **Scroll sometimes settles on completely different tiles** (Jazzy, 2026-11-27, seen with direct hand touch, not
+  reproducible on demand). Suspected cause: the fling speed was computed per rendered frame, so several touch
+  events in one frame, or the finger slipping as the hand pulls away, made a huge fling. 0.9 computes it from the
+  events' own timestamps, ignores the last 35 ms before lift-off and caps it at 14 rows/s; every fling is logged
+  (`logcat -s Tidepool:I | grep FLING`). If it happens again: `--ez evlog true` logs every input event (~85 us per
+  event while on, nothing when off), then compare the FLING line.
+
 ## Build + install (no Gradle)
     ./build.sh
     ./tools-adb.sh install -r tidepool.apk
@@ -52,7 +66,7 @@ The app must be opened once after install (stopped apps get no boot broadcast).
     ./tools-shot.sh [TUNE extras]   # app's own GL frame -> shot.png / shot-left.png
 FPS + sea state + real CPU ms + GPU ms per pass (timer queries; water, fish, galaxy, tiles, parts, heightmap, camera)
 go to logcat every 5 s (`logcat -s Tidepool:I | grep FPS`); taps log STARTLE counts. `./tools-bench.sh` installs,
-opens and logs sea + room timings. GPU timers are off unless `--ez gputime true`. Tap ripple: `--ef tap_amp F` (2.0) `--ef tap_scale F` (1.7 = wavelength). Sounds (Sounds.java: recorded CC0 plops + dive splash from OpenGameArt, see licenses/SOUNDS.md; panned): `--ef sound F` (0.5, 0 = mute); rows sinking/rising while scrolling: bubbles/drips, `--ef row_sound F` (0.08). Spatial (Sounds.java = own binaural mixer on one low-latency AudioTrack): each sound carries only its offset from the panel centre as heard from the tracked head (Horizon already places the panel audio at the window; Pool.spatial) -> interaural time + level difference + head shadow for left/right; a pinna notch rising with elevation (~6-10 kHz) + brightness tilt + tiny pitch lift for up/down. `--ez spatial false` = old fixed pan, `--ef spatial_k F` (1.3), `--ef elev_k F` (2 = height cues doubled). Debug: `--ef sound_dump SEC` records the mix to files/mix.wav; `--ef snd_x F --ef snd_y F [--ez snd_dive true]` plays a sound at a panel spot. `--ei skip N` hides passes for A/B (1 water, 2 fish, 4 galaxy, 8 tiles, 16 parts).
+opens and logs sea + room timings. `--ei sort N`, `--ez menu true` (toggle), `--ez uishot true` (Android UI layer -> files/ui.png), `--ez evlog true`, `--ei evbench N`. GPU timers are off unless `--ez gputime true`. Tap ripple: `--ef tap_amp F` (2.0) `--ef tap_scale F` (1.7 = wavelength). Sounds (Sounds.java: recorded CC0 plops + dive splash from OpenGameArt, see licenses/SOUNDS.md; panned): `--ef sound F` (0.5, 0 = mute); rows sinking/rising while scrolling: bubbles/drips, `--ef row_sound F` (0.08). Spatial (Sounds.java = own binaural mixer on one low-latency AudioTrack): each sound carries only its offset from the panel centre as heard from the tracked head (Horizon already places the panel audio at the window; Pool.spatial) -> interaural time + level difference + head shadow for left/right; a pinna notch rising with elevation (~6-10 kHz) + brightness tilt + tiny pitch lift for up/down. `--ez spatial false` = old fixed pan, `--ef spatial_k F` (1.3), `--ef elev_k F` (2 = height cues doubled). Debug: `--ef sound_dump SEC` records the mix to files/mix.wav; `--ef snd_x F --ef snd_y F [--ez snd_dive true]` plays a sound at a panel spot. `--ei skip N` hides passes for A/B (1 water, 2 fish, 4 galaxy, 8 tiles, 16 parts).
 
 ## Performance notes (0.5)
 The water height is rendered ONCE per frame into a ~1 mm/texel R16F texture (HM_FS, unit 2, mipmapped for the fish);

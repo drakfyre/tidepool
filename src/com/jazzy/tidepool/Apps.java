@@ -44,6 +44,36 @@ public class Apps {
     /** Builds the list and the atlas pages (call off the GL thread; takes a moment for ~100 apps). */
     // tile styles (switch in the panel corner): wide art first / square art first / classic icons
     static final int WIDE = 0, SQUARE = 1, ICONS = 2;
+
+    // ---------------------------------------------------------------- sorting (pins always first)
+    static final int SORT_AZ = 0, SORT_RECENT = 1, SORT_MOST = 2, SORT_NEW = 3;
+    static final String[] SORT_NAMES = {"A to Z", "Recently used", "Most used", "Recently installed"};
+
+    /** Launches are counted by Tidepool itself (prefs "usage": key.t = last launch ms, key.n = count). */
+    static void recordLaunch(Context ctx, App app) {
+        android.content.SharedPreferences u = ctx.getSharedPreferences("usage", Context.MODE_PRIVATE);
+        String k = app.pkg + "/" + app.cls;
+        u.edit().putLong(k + ".t", System.currentTimeMillis()).putInt(k + ".n", u.getInt(k + ".n", 0) + 1).apply();
+    }
+
+    static void sortList(Context ctx, PackageManager pm, List<App> list) {
+        final int mode = ctx.getSharedPreferences("ui", Context.MODE_PRIVATE).getInt("sort", SORT_AZ);
+        android.content.SharedPreferences u = ctx.getSharedPreferences("usage", Context.MODE_PRIVATE);
+        final java.util.HashMap<App, Long> key = new java.util.HashMap<>();
+        for (App a : list) {
+            String k = a.pkg + "/" + a.cls;
+            long v = 0;
+            if (mode == SORT_RECENT) v = u.getLong(k + ".t", 0);
+            else if (mode == SORT_MOST) v = u.getInt(k + ".n", 0);
+            else if (mode == SORT_NEW) { try { v = pm.getPackageInfo(a.pkg, 0).lastUpdateTime; } catch (Exception ignored) { } }
+            key.put(a, v);
+        }
+        Collections.sort(list, (x, y) -> {
+            if (x.pinned != y.pinned) return x.pinned ? -1 : 1;
+            if (mode != SORT_AZ) { int c = Long.compare(key.get(y), key.get(x)); if (c != 0) return c; }   // biggest first
+            return x.label.compareToIgnoreCase(y.label);
+        });
+    }
     static final float WIDE_ASPECT = (1 + Pool.SIZE_K) / Pool.SIZE_K;   // two columns + the gap between
 
     static Apps load(Context ctx) {
@@ -97,8 +127,7 @@ public class Apps {
             a.list.add(app);
             found.add(new Object[]{libRi, false});
         }
-        Collections.sort(a.list, (x, y) -> x.pinned != y.pinned ? (x.pinned ? -1 : 1)
-                : x.label.compareToIgnoreCase(y.label));
+        sortList(ctx, pm, a.list);
         // draw the cells in sorted order
         int style = ctx.getSharedPreferences("ui", Context.MODE_PRIVATE).getInt("style", WIDE);
         java.io.File artRoot = ArtCache.root(ctx);

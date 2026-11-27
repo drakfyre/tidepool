@@ -118,7 +118,8 @@ class Sounds {
         if (down) { if (now - lastSink < 90) return; lastSink = now; }
         else { if (now - lastRise < 90) return; lastRise = now; }
         Clip c = down ? sink : rises[rnd.nextInt(rises.length)];
-        play(c, sp, rowVolume / Math.max(1e-3f, volume) * (0.6f + 0.4f * speed01), 0.9f + rnd.nextFloat() * 0.2f, down ? "sink" : "rise");
+        play(c, sp, rowVolume / 0.5f * (0.6f + 0.4f * speed01),   // follows the master volume (0.5 = default)
+             0.9f + rnd.nextFloat() * 0.2f, down ? "sink" : "rise");
     }
 
     void play(Clip c, float[] sp, float gain, float rate, String what) {
