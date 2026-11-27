@@ -116,7 +116,7 @@ public class Apps {
         "com.android.settings", "com.facebook.horizon", "com.meta.handseducationmodule", "com.meta.pclinkservice.server",
         "com.meta.rl.trust.service", "com.meta.surfacetypingnux", "com.oculus.assistant", "com.oculus.extrapermissions",
         "com.oculus.eyetrackingnux", "com.oculus.firsttimenux", "com.oculus.guardian", "com.oculus.guardiansetup",
-        "com.oculus.identitymanagement.service", "com.oculus.integrity", "com.oculus.mrds",   // (com.oculus.metacam = Camera: Meta hides it, Jazzy keeps it)
+        "com.oculus.identitymanagement.service", "com.oculus.integrity", "com.oculus.metacam", "com.oculus.mrds",
         "com.oculus.os.clearactivity", "com.oculus.os.qrcodereader", "com.oculus.os.voidactivity",
         "com.oculus.os.vrlockscreen", "com.oculus.os.vrusb", "com.oculus.prescriptionlens", "com.oculus.q4b.mdm",
         "com.oculus.q4bservice", "com.oculus.systempermissions", "com.oculus.systemux", "com.oculus.vralertservice",
@@ -131,6 +131,7 @@ public class Apps {
      * permission: Android Settings, QR reader, clear/void stubs, PC link service) or was never seen on a headset.
      */
     static final Set<String> META_LAUNCHABLE = new HashSet<>(java.util.Arrays.asList(
+        "com.oculus.metacam",   // Camera: opens the sharing panel (the new Camera is a SystemUX overlay apps can't open)
         "com.oculus.xrstreamingclient", "com.meta.handseducationmodule",
         "com.oculus.guardiansetup", "com.termux.api", "com.termux.boot"));
 

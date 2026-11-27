@@ -179,8 +179,8 @@ class SettingsMenu {
                 i -> { ui().edit().putBoolean("icon_fill", i == 0).commit(); act.gl.queueEvent(act.pool::holdForReload); act.reloadApps(); });
         choice("Hide system apps", new String[]{"All", "Unlaunchable", "None"}, Apps.hideMode(act),
                 i -> { ui().edit().putInt("hide_mode", i).commit(); act.gl.queueEvent(act.pool::holdForReload); act.reloadApps(); });
-        card.addView(text("All: only what Meta's own Library shows (Files, Browser, Gallery, Store, Camera...). "
-                + "Unlaunchable: also shows system apps that open (Clock, Link, Guardian setup, hands tutorial...). "
+        card.addView(text("All: only what Meta's own Library shows (Files, Browser, Gallery, Store...). "
+                + "Unlaunchable: also shows system apps that open (Camera's sharing panel, Link, Guardian setup, hands tutorial...). "
                 + "None: every app with a launcher entry.", 11, 0x90f4e8ff));
         // (sorting lives in the bar along the bottom of the panel now, Jazzy 2026-11-27)
 
