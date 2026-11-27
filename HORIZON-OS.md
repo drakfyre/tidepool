@@ -241,6 +241,24 @@ Check with `cmd package resolve-activity --brief -a <action> -d package:<pkg>`.
 Usage stats on Quest: `com.oculus.vrshell` and `com.oculus.systemux` (home, panels, Library) are reported as in use
 nearly all the time; leave them out of "most/recently used".
 
+## 10c. Overlays over games: what doesn't work (tested 2026-11-27, branch `overlay-probe`)
+
+Goal: keep a small read-out (today's calories) visible while an immersive game runs. Results:
+- **A plain `TYPE_APPLICATION_OVERLAY` window** (with "display over other apps" granted): Android creates it
+  and SurfaceFlinger has a layer for it (forced to alpha 0.8, Android's rule for untrusted overlays), but it is
+  **not a Horizon volumetric window** (absent from `dumpsys volumetric_window`) and **nothing appears in the
+  headset**, not even in the home environment.
+- **`VolumetricWindowManager.addWindow(VolumetricWindowPlacementParams…)`** (Horizon's own window API, with a
+  `SurfaceControlViewHost` package): refused with clear messages. TYPE_VIEW / TYPE_TOAST "not supported for
+  addWindow()"; the only top-level types are TYPE_APP_PLACEHOLDER and TYPE_BIOMETRIC_PROMPT and they "require
+  horizonos.permission.ADD_ROOT_VOLUMETRIC_WINDOW" (`signature|role`, roles held by Meta's own apps, e.g.
+  `oculus.app.role.SPATIAL_WINDOW_MANAGER` by the shell); anything else "must provide a ParentWindowToken or use a
+  hosted volumetric window manager", i.e. be a child of your own window, which hides with your panel.
+- `getActiveImmersiveAppPackage()` throws for apps.
+- **What does work over games:** notifications on a channel with IMPORTANCE_HIGH **and** `PRIORITY_MAX` show as
+  pop-ups (Tidepool's milestone pop-ups). The OVR Metrics HUD route mostly fails in games. Untested and tabled:
+  an OpenXR API layer.
+
 ## 11. Sound
 
 Horizon **spatializes panel audio at the window** with no documented opt-out (Android's Spatializer is off;
