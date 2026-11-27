@@ -156,6 +156,13 @@ class SettingsMenu {
         int dw = ui().getInt("def_w", 0), dh = ui().getInt("def_h", 0);
         card.addView(text(dw > 0 ? "Opens at " + dw + " × " + dh + " (saved)" : "Opens at the standard size", 12, 0xb0f4e8ff));
 
+        // boot
+        section("Start with the headset");
+        choice("In the background (notification + updates)", new String[]{"On", "Off"}, ui().getBoolean("boot_bg", true) ? 0 : 1,
+                i -> ui().edit().putBoolean("boot_bg", i == 0).apply());
+        choice("Open the panel", new String[]{"On", "Off"}, ui().getBoolean("boot_panel", false) ? 0 : 1,
+                i -> ui().edit().putBoolean("boot_panel", i == 0).apply());
+
         // updates
         section("Updates");
         choice("Auto-update from GitHub", new String[]{"On", "Off"}, Updater.auto(act) ? 0 : 1,

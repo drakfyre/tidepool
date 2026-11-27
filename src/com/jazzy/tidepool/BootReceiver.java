@@ -8,8 +8,12 @@ import android.os.Looper;
 import android.util.Log;
 
 /**
- * Opens Tidepool after boot. Android 10+ blocks activity starts from the background unless the app
- * may draw overlays; grant it once over adb: appops set com.jazzy.tidepool SYSTEM_ALERT_WINDOW allow.
+ * After boot (gear menu > Start with the headset, prefs "ui"):
+ *  - boot_bg (default ON): the background part only: the resident "tap to open" notification service
+ *    (which also runs the update checks).
+ *  - boot_panel (default OFF): also open the full launcher panel. Android 10+ blocks activity starts
+ *    from the background unless the app may draw overlays; grant it once over adb:
+ *    appops set com.jazzy.tidepool SYSTEM_ALERT_WINDOW allow.
  * Test without rebooting: am broadcast -a com.jazzy.tidepool.TEST_BOOT -p com.jazzy.tidepool
  */
 public class BootReceiver extends BroadcastReceiver {
@@ -18,8 +22,11 @@ public class BootReceiver extends BroadcastReceiver {
         final Context app = ctx.getApplicationContext();
         final PendingResult pr = goAsync();
         boolean overlay = android.provider.Settings.canDrawOverlays(app);
-        note(app, "BOOT " + intent.getAction() + " canDrawOverlays=" + overlay);
-        TidepoolService.start(app);   // the "tap to open Tidepool" notification
+        android.content.SharedPreferences ui = app.getSharedPreferences("ui", Context.MODE_PRIVATE);
+        boolean bg = ui.getBoolean("boot_bg", true), panel = ui.getBoolean("boot_panel", false);
+        note(app, "BOOT " + intent.getAction() + " background=" + bg + " panel=" + panel + " canDrawOverlays=" + overlay);
+        if (bg) TidepoolService.start(app);   // the "tap to open Tidepool" notification
+        if (!panel) { pr.finish(); return; }
         // give the Horizon shell a few seconds to come up first (goAsync allows ~10 s)
         new Handler(Looper.getMainLooper()).postDelayed(() -> {
             try {
