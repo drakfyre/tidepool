@@ -410,6 +410,12 @@ public class LauncherActivity extends Activity {
                 if (i.hasExtra("sound") && sounds != null) sounds.volume = i.getFloatExtra("sound", 0.7f);
                 if (i.hasExtra("spatial")) pool.spatialOn = i.getBooleanExtra("spatial", true);
                 if (i.hasExtra("spatial_k")) pool.spatialK = i.getFloatExtra("spatial_k", 1.3f);
+                if (i.hasExtra("elev_k") && sounds != null) sounds.elevK = i.getFloatExtra("elev_k", 2f);
+                if (i.hasExtra("sound_dump") && sounds != null) sounds.dumpSeconds(i.getFloatExtra("sound_dump", 2f));
+                if (i.hasExtra("snd_x") && sounds != null) {   // debug: a plop (or --ez snd_dive) at a panel spot, no ripple
+                    float[] sp = pool.spatial((i.getFloatExtra("snd_x", 0.5f) - 0.5f) * pool.lastW, (0.5f - i.getFloatExtra("snd_y", 0.5f)) * pool.lastH, 0);
+                    if (i.getBooleanExtra("snd_dive", false)) sounds.dive(sp); else sounds.plop(sp);
+                }
                 if (i.hasExtra("row_sound") && sounds != null) sounds.rowVolume = i.getFloatExtra("row_sound", 0.35f);
                 if (i.hasExtra("gputime")) pool.gpu.on = i.getBooleanExtra("gputime", false);
                 if (i.hasExtra("tap_x")) {

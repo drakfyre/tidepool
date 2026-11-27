@@ -1,6 +1,6 @@
 # Tidepool sound licenses
 
-All sounds in `assets/sounds/` (from the two sources below) are **CC0 1.0 (public domain dedication)**:
+All sounds in `assets/sounds/` (from the two sources below; stored in the APK as 48 kHz mono 16-bit WAV, decoded from the Ogg files described below) are **CC0 1.0 (public domain dedication)**:
 https://creativecommons.org/publicdomain/zero/1.0/
 No attribution is required; it's given here anyway, with thanks.
 
@@ -20,10 +20,10 @@ No attribution is required; it's given here anyway, with thanks.
 
 | Tidepool file | Original in the zip | sha256 of original | Used for |
 |---|---|---|---|
-| `assets/sounds/plop1.ogg` | `splash_09.ogg` | `123f78e6bef82b5dfb24f0a93f759b309bd12b21d05905ab401756fc588a31dc` | touching the water |
-| `assets/sounds/plop2.ogg` | `splash_10.ogg` | `69ec352dc6c0ea4691435e692063f903c98e5292579ba71297d4fbdb51c33649` | touching the water (alternates at random) |
-| `assets/sounds/dive.ogg`  | `splash_04.ogg` | `58dddea3843b89e9504e6f174ea49cd061b1002bb6ae8a94f358409fabb8340a` | a tile diving in to launch |
-| `assets/sounds/sink.ogg`  | `bubble_02.ogg` | `7992a1a4637ea727b177b3edbc086ec280167d67a8fad010bb8fb58893b2e2f2` | a row sinking into the water (scrolling) |
+| `assets/sounds/plop1.wav` | `splash_09.ogg` | `123f78e6bef82b5dfb24f0a93f759b309bd12b21d05905ab401756fc588a31dc` | touching the water |
+| `assets/sounds/plop2.wav` | `splash_10.ogg` | `69ec352dc6c0ea4691435e692063f903c98e5292579ba71297d4fbdb51c33649` | touching the water (alternates at random) |
+| `assets/sounds/dive.wav`  | `splash_04.ogg` | `58dddea3843b89e9504e6f174ea49cd061b1002bb6ae8a94f358409fabb8340a` | a tile diving in to launch |
+| `assets/sounds/sink.wav`  | `bubble_02.ogg` | `7992a1a4637ea727b177b3edbc086ec280167d67a8fad010bb8fb58893b2e2f2` | a row sinking into the water (scrolling) |
 
 Changes made to each file: downmixed to mono, peak-normalised to -3 dB, a 50 ms fade-out added, and re-encoded
 as Ogg Vorbis q5 (ffmpeg).
@@ -41,8 +41,8 @@ as Ogg Vorbis q5 (ffmpeg).
 
 | Tidepool file | Made from | Used for |
 |---|---|---|
-| `assets/sounds/rise1.ogg` | two drips (see below) | a row rising out of the water (scrolling) |
-| `assets/sounds/rise2.ogg` | two drips (see below) | a row rising (alternates) |
+| `assets/sounds/rise1.wav` | two drips (see below) | a row rising out of the water (scrolling) |
+| `assets/sounds/rise2.wav` | two drips (see below) | a row rising (alternates) |
 
 Each drip was cut from 20 ms before its onset for 0.4 s, high-passed at 120 Hz, faded in (5 ms) and out (100 ms),
 then two drips were mixed into one sound, normalised to -3 dB peak, and saved as mono Ogg Vorbis q5.
