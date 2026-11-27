@@ -408,6 +408,7 @@ public class LauncherActivity extends Activity {
                 if (i.hasExtra("tap_amp")) pool.tapStrength = i.getFloatExtra("tap_amp", 2f);
                 if (i.hasExtra("tap_scale")) pool.tapScale = i.getFloatExtra("tap_scale", 1.7f);
                 if (i.hasExtra("sound") && sounds != null) sounds.volume = i.getFloatExtra("sound", 0.7f);
+                if (i.hasExtra("row_sound") && sounds != null) sounds.rowVolume = i.getFloatExtra("row_sound", 0.35f);
                 if (i.hasExtra("gputime")) pool.gpu.on = i.getBooleanExtra("gputime", false);
                 if (i.hasExtra("tap_x")) {
                     float x = i.getFloatExtra("tap_x", 0.5f), y = i.getFloatExtra("tap_y", 0.5f);

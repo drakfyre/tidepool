@@ -1215,6 +1215,8 @@ public class Pool implements GLSurfaceView.Renderer {
                 float cx = (c[0] + c[1]) / 2, half = (c[1] - c[0]) / 2 + size * 0.42f;
                 rippleSpan(cx, c[2], half, Math.max(0.45f, Math.min(1.5f, c[4] * 18)), 0.8f);
                 int per = c[5] > 0 ? 18 : 5;   // the launched tile gets a big burst
+                if (c[5] == 0 && act != null && act.sounds != null)   // (the launched tile has its own dive sound)
+                    act.sounds.row(down, cx / Math.max(0.1f, lastW) + 0.5f, Math.max(0, Math.min(1, (c[4] * 18 - 0.45f) / 1.05f)));
                 for (float xx = c[0]; xx <= c[1] + 1e-4f; xx += pitch) {
                     if (down) bubbles(xx, c[2], -0.004f, per); else drips(xx, c[2], 0.004f, per);
                 }

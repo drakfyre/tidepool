@@ -9,13 +9,17 @@ import java.util.Random;
 
 /**
  * Water sounds: a recorded plop when you touch the water (two takes, picked at random), a bigger splash
- * when a tile dives in to launch. Recordings are CC0 from OpenGameArt (see licenses/SOUNDS.md).
+ * when a tile dives in to launch, soft bubbles / drips as rows sink into / rise out of the water while
+ * scrolling. Recordings are CC0 from OpenGameArt (see licenses/SOUNDS.md).
  * Panned to where it happened; playback rate varied slightly so repeats don't sound identical.
  */
 class Sounds {
     final SoundPool pool;
     final int[] plops = new int[2];
     int diveId = 0;
+    final int[] sinks = new int[2], rises = new int[2];
+    long lastSink = 0, lastRise = 0;
+    volatile float rowVolume = 0.35f;   // tune: --ef row_sound F (rows sinking/rising while scrolling)
     final java.util.Set<Integer> ready = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
     final Random rnd = new Random();
     volatile float volume = 0.7f;   // tune: --ef sound F (0 = silent)
@@ -30,6 +34,10 @@ class Sounds {
             plops[0] = pool.load(ctx.getAssets().openFd("sounds/plop1.ogg"), 1);
             plops[1] = pool.load(ctx.getAssets().openFd("sounds/plop2.ogg"), 1);
             diveId = pool.load(ctx.getAssets().openFd("sounds/dive.ogg"), 1);
+            for (int k = 0; k < 2; k++) {
+                sinks[k] = pool.load(ctx.getAssets().openFd("sounds/sink" + (k + 1) + ".ogg"), 1);
+                rises[k] = pool.load(ctx.getAssets().openFd("sounds/rise" + (k + 1) + ".ogg"), 1);
+            }
         } catch (Exception e) { Log.w(LauncherActivity.TAG, "sounds", e); }
     }
 
@@ -39,6 +47,17 @@ class Sounds {
     }
 
     void dive(float fx) { play(diveId, fx, 0.8f, 0.95f + rnd.nextFloat() * 0.1f, "dive"); }
+
+    /** A row of tiles went into (down) or came out of the water while scrolling. speed01 = how fast, 0..1.
+     *  Quiet; at most one of each kind every 90 ms so a fast spin doesn't rattle. */
+    void row(boolean down, float fx, float speed01) {
+        long now = android.os.SystemClock.uptimeMillis();
+        if (down) { if (now - lastSink < 90) return; lastSink = now; }
+        else { if (now - lastRise < 90) return; lastRise = now; }
+        int[] set = down ? sinks : rises;
+        float g = rowVolume / Math.max(1e-3f, volume) * (0.6f + 0.4f * speed01);   // play() multiplies by volume
+        play(set[rnd.nextInt(set.length)], fx, g * (volume > 0 ? 1 : 0), 0.9f + rnd.nextFloat() * 0.2f, down ? "sink" : "rise");
+    }
 
     void play(int id, float fx, float gain, float rate, String what) {
         if (id == 0 || !ready.contains(id) || volume <= 0) return;
