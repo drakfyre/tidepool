@@ -515,6 +515,9 @@ public class LauncherActivity extends Activity {
                 if (i.hasExtra("update_url")) Updater.prefs(LauncherActivity.this).edit().putString("url_override", i.getStringExtra("update_url")).apply();
                 if (i.hasExtra("update_check")) checkForUpdate();
                 if (i.hasExtra("service")) runOnUiThread(() -> setServiceEnabled(i.getBooleanExtra("service", true)));
+                if (i.hasExtra("perm")) runOnUiThread(() -> Permissions.ITEMS[i.getIntExtra("perm", 0)].grant.open(LauncherActivity.this));   // debug: = tapping Allow
+                if (i.hasExtra("devopts")) runOnUiThread(() -> Permissions.developerOptions(LauncherActivity.this));
+                if (i.hasExtra("menu_page")) runOnUiThread(() -> { if (!menu.shown()) menu.show(); menu.openPage(i.getIntExtra("menu_page", 0)); });
                 if (i.hasExtra("menu_scroll")) runOnUiThread(() -> {   // debug: set (>= 0) or just report the gear menu's scroll
                     int y = i.getIntExtra("menu_scroll", -1);
                     if (menu.scroll != null && y >= 0) menu.scroll.scrollTo(0, y);
@@ -770,6 +773,7 @@ public class LauncherActivity extends Activity {
     // ---------------------------------------------------------------- lifecycle
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
+        if (menu != null && menu.shown()) menu.show();   // Permissions section: show the new state
         gl.queueEvent(() -> { if (pool.cam != null) pool.cam.stop(); });
         gl.postDelayed(() -> { if (pool.cam != null && resumed) applyBg(); }, 300);
     }
@@ -779,6 +783,7 @@ public class LauncherActivity extends Activity {
         super.onResume();
         resumed = true;
         panelOpen = true;
+        if (menu != null && menu.shown()) menu.show();   // back from a Settings page: refresh Permissions
         Updater.listener = () -> runOnUiThread(() -> { if (menu != null && menu.shown()) menu.show(); });
         TidepoolService.start(this);  // resident notification (if the service is on); re-posted if it was swiped away
         gl.removeCallbacks(panelUpdateTick);

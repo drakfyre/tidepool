@@ -23,6 +23,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- self-updates from GitHub releases (Updater.java); allow once: appops set com.jazzy.tidepool REQUEST_INSTALL_PACKAGES allow -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- system-wide Recently used / Most used; the user allows it in gear menu > Permissions (Usage access) -->
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <!-- granted over adb (appops SYSTEM_ALERT_WINDOW allow): lets the boot receiver open the launcher -->

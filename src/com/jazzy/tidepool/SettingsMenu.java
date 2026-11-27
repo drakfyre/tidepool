@@ -73,13 +73,19 @@ class SettingsMenu {
 
     void toggle() { if (shown()) hide(); else show(); }
 
-    void hide() { scrim.setVisibility(View.GONE); scrim.removeAllViews(); scroll = null; }
+    void hide() { scrim.setVisibility(View.GONE); scrim.removeAllViews(); scroll = null; page = 0; shownPage = -1; }
 
     ScrollView scroll;
+    /** 0 = main settings, 1 = wireless debugging guide (a subpage). */
+    int page = 0, shownPage = -1;
+
+    void openPage(int p) { page = p; show(); }
 
     void show() {
-        // rebuilding while open (a setting tapped, resize, update status): keep the scroll position
-        final int keepY = shown() && scroll != null ? scroll.getScrollY() : 0;
+        // rebuilding while open (a setting tapped, resize, update status): keep the scroll position,
+        // but start at the top when switching pages
+        final int keepY = shown() && scroll != null && shownPage == page ? scroll.getScrollY() : 0;
+        shownPage = page;
         scrim.removeAllViews();
         ScrollView sv = new ScrollView(act);
         scroll = sv;
@@ -100,10 +106,15 @@ class SettingsMenu {
 
         // title row
         LinearLayout tr = row();
-        TextView title = text("Tidepool settings", 16, PINK); title.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        if (page == 1) {
+            TextView back = chip("‹ Back", false); back.setOnClickListener(v -> openPage(0)); tr.addView(back);
+            TextView sp = text("", 4, PINK); sp.setLayoutParams(new LinearLayout.LayoutParams(dp(8), 1)); tr.addView(sp);
+        }
+        TextView title = text(page == 1 ? "Wireless debugging" : "Tidepool settings", 16, PINK); title.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         tr.addView(title);
         TextView close = chip("✕", false); close.setOnClickListener(v -> hide()); tr.addView(close);
         card.addView(tr);
+        if (page == 1) { adbGuide(); scrim.setVisibility(View.VISIBLE); return; }
 
         // sound
         section("Sound");
@@ -156,6 +167,29 @@ class SettingsMenu {
         int dw = ui().getInt("def_w", 0), dh = ui().getInt("def_h", 0);
         card.addView(text(dw > 0 ? "Opens at " + dw + " × " + dh + " (saved)" : "Opens at the standard size", 12, 0xb0f4e8ff));
 
+        // permissions: all grantable in the headset (popup or the real Android Settings page)
+        section("Permissions");
+        for (Permissions.Item it : Permissions.ITEMS) {
+            boolean ok = it.check.ok(act);
+            LinearLayout pr = row();
+            LinearLayout col = new LinearLayout(act);
+            col.setOrientation(LinearLayout.VERTICAL);
+            col.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+            col.addView(text(it.name, 13, PINK));
+            col.addView(text(it.why, 11, 0x90f4e8ff));
+            pr.addView(col);
+            TextView b = chip(ok ? "✓ On" : "Allow", !ok);
+            if (!ok) b.setOnClickListener(v -> it.grant.open(act));   // menu refreshes when we come back
+            else b.setClickable(false);
+            pr.addView(b);
+            card.addView(pr);
+        }
+        Flow gr = flow();
+        TextView guide = chip("Wireless debugging guide ›", false);
+        guide.setOnClickListener(v -> openPage(1));
+        gr.addView(guide);
+        card.addView(gr);
+
         // boot
         section("On headset startup");
         boolean bootBg = ui().getBoolean("boot_bg", true);
@@ -180,6 +214,39 @@ class SettingsMenu {
         ver.setPadding(0, dp(10), 0, 0);
         card.addView(ver);
         scrim.setVisibility(View.VISIBLE);
+    }
+
+    /** Subpage: how to set up wireless debugging, for grants only adb can give (Permissions.ADB_ONLY). */
+    void adbGuide() {
+        int muted = 0xb0f4e8ff;
+        if (Permissions.ADB_ONLY.length == 0)
+            card.addView(text("Good news: everything Tidepool uses right now can be allowed in the Permissions section, "
+                    + "no computer needed. This guide is here for features that may need more later.", 12, AQUA));
+        section("1. Developer Mode");
+        card.addView(text("In the Meta Horizon phone app: Menu > Devices > your headset > Headset settings > Developer Mode "
+                + "> On. (Needs a free Meta developer account.) Restart the headset if Developer options don't appear.", 12, muted));
+        section("2. Wireless debugging");
+        card.addView(text("Open Android's Developer options (the button below; Horizon's own Settings hides them), "
+                + "scroll down to Wireless debugging, turn it on and allow your network.", 12, muted));
+        Flow d = flow();
+        TextView dev = chip("Open Developer options", false);
+        dev.setOnClickListener(v -> Permissions.developerOptions(act));
+        d.addView(dev);
+        card.addView(d);
+        section("3. Pair and connect");
+        card.addView(text("Tap “Pair device with pairing code”. On a computer on the same Wi-Fi run "
+                + "adb pair IP:PAIR-PORT and enter the 6-digit code, then adb connect IP:PORT (the port on the main "
+                + "Wireless debugging screen, not the pairing one). Or stay in the headset with an on-device adb app "
+                + "(Shizuku, LADB or Termux's adb), which pair the same way.", 12, muted));
+        section("4. Grant");
+        if (Permissions.ADB_ONLY.length == 0) card.addView(text("Nothing to grant over adb right now.", 12, muted));
+        for (String[] g : Permissions.ADB_ONLY) {
+            card.addView(text(g[0], 13, PINK));
+            TextView cmd = text("adb shell " + g[1], 12, AQUA);
+            cmd.setTextIsSelectable(true);
+            card.addView(cmd);
+        }
+        card.addView(text("Wireless debugging turns itself off after a restart or a Wi-Fi change; grants stay.", 11, 0x80f4e8ff));
     }
 
     interface Pick { void pick(int i); }

@@ -64,15 +64,37 @@ public class Apps {
         u.edit().putLong(k + ".t", System.currentTimeMillis()).putInt(k + ".n", u.getInt(k + ".n", 0) + 1).apply();
     }
 
+    /** Horizon shell packages that Android always reports as in use (Library (classic), Meta Horizon Shell). */
+    static final java.util.Set<String> SHELL = new java.util.HashSet<>(java.util.Arrays.asList("com.oculus.vrshell", "com.oculus.systemux"));
+
     static void sortList(Context ctx, PackageManager pm, List<App> list) {
         final int mode = ctx.getSharedPreferences("ui", Context.MODE_PRIVATE).getInt("sort", SORT_AZ);
         android.content.SharedPreferences u = ctx.getSharedPreferences("usage", Context.MODE_PRIVATE);
+        // With usage access (gear menu > Permissions), Android's own records count every app opened from
+        // anywhere: last used (past year) and foreground time (past 30 days). Without it, only launches from Tidepool.
+        java.util.Map<String, android.app.usage.UsageStats> year = null, month = null;
+        if ((mode == SORT_RECENT || mode == SORT_MOST) && Permissions.usageAccess(ctx)) {
+            try {
+                android.app.usage.UsageStatsManager usm = ctx.getSystemService(android.app.usage.UsageStatsManager.class);
+                long now = System.currentTimeMillis();
+                if (mode == SORT_RECENT) year = usm.queryAndAggregateUsageStats(now - 365L * 86400_000L, now);
+                else month = usm.queryAndAggregateUsageStats(now - 30L * 86400_000L, now);
+            } catch (Exception e) { Log.w(LauncherActivity.TAG, "usage stats", e); }
+        }
         final java.util.HashMap<App, Long> key = new java.util.HashMap<>();
         for (App a : list) {
             String k = a.pkg + "/" + a.cls;
             long v = 0;
-            if (mode == SORT_RECENT) v = u.getLong(k + ".t", 0);
-            else if (mode == SORT_MOST) v = u.getInt(k + ".n", 0);
+            if (mode == SORT_RECENT) {
+                v = u.getLong(k + ".t", 0);
+                android.app.usage.UsageStats s = year != null && !SHELL.contains(a.pkg) ? year.get(a.pkg) : null;
+                if (s != null) v = Math.max(v, s.getLastTimeUsed());
+            } else if (mode == SORT_MOST) {
+                android.app.usage.UsageStats s = month != null ? month.get(a.pkg) : null;
+                // Horizon's shell packages are "in use" all the time (they draw home + panels): their own
+                // numbers are meaningless, so they only count Tidepool launches (a tiny value: they sort low)
+                v = month != null && !SHELL.contains(a.pkg) ? (s != null ? s.getTotalTimeInForeground() : 0) : u.getInt(k + ".n", 0);
+            }
             else if (mode == SORT_UPDATED) { try { v = pm.getPackageInfo(a.pkg, 0).lastUpdateTime; } catch (Exception ignored) { } }
             else if (mode == SORT_INSTALLED) { try { v = pm.getPackageInfo(a.pkg, 0).firstInstallTime; } catch (Exception ignored) { } }
             key.put(a, v);
