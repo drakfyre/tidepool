@@ -630,7 +630,9 @@ public class LauncherActivity extends Activity {
 
     /** Gear menu switch: the background service on/off, effective right away (off = off entirely). */
     void setServiceEnabled(boolean on) {
-        getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("boot_bg", on).commit();
+        android.content.SharedPreferences.Editor e = getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("boot_bg", on);
+        if (!on) e.putBoolean("boot_panel", false);   // "Start Tidepool app" switches off with it (and is greyed out)
+        e.commit();
         if (on) TidepoolService.start(this); else TidepoolService.stop(this);
         log("SERVICE " + (on ? "on" : "off"));
     }

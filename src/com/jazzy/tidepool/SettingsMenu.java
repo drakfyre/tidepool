@@ -159,7 +159,7 @@ class SettingsMenu {
         // boot
         section("On headset startup");
         boolean bootBg = ui().getBoolean("boot_bg", true);
-        choice("Start Tidepool service in background (Open in Notifications)", new String[]{"On", "Off"}, bootBg ? 0 : 1,
+        choice("Start Tidepool background service\nOpen in notifications", new String[]{"On", "Off"}, bootBg ? 0 : 1,
                 i -> act.setServiceEnabled(i == 0));
         // the app only starts at boot together with the service: greyed out while the service is off
         choice("Start Tidepool app", new String[]{"On", "Off"}, ui().getBoolean("boot_panel", false) ? 0 : 1,
