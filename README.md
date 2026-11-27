@@ -66,6 +66,10 @@ VR category, plus "Library (classic)") is a crystal tile on a rolodex drum float
     (-0.05, -0.11, 1.23) m, fix off (-0.31, 0.27, 0.17).
   - Toggle with `--ez rawfix false|true`; `--ez rawinfo true` logs T; the debug status shows it.
   - The same fix is still needed in stereo-window.
+  - Re-applied in 2d914a4 after Jazzy's test (0.4 showed the offset too, even worse). By then the gap had grown to
+    T p(-1.309 -1.119 0.680), yaw 130.6 deg. Head vs panel: fix on (0.19, -0.13, 1.37) m, fix off (1.40, 1.00, 0.05).
+    WHY the spaces coincided until 11-27 and stopped every time after is still unknown. Not "first reboot":
+    Jazzy also restarted on 11-26 and it was fine. `RAWSPACE re-anchored` lines in files/log.txt record every jump.
 - **Scroll sometimes settles on completely different tiles** (Jazzy, 2026-11-27, seen with direct hand touch, not
   reproducible on demand). Suspected cause: the fling speed was computed per rendered frame, so several touch
   events in one frame, or the finger slipping as the hand pulls away, made a huge fling. 0.9 computes it from the
