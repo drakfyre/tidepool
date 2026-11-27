@@ -177,10 +177,11 @@ class SettingsMenu {
         if (ArtCache.WIDE_SOURCE) choice("Art", new String[]{"Wide", "Square"}, act.style() == Apps.WIDE ? 0 : 1, i -> act.setStyle(i == 0 ? Apps.WIDE : Apps.SQUARE));
         choice("Apps without Store art", new String[]{"Fill", "Small icon"}, ui().getBoolean("icon_fill", true) ? 0 : 1,
                 i -> { ui().edit().putBoolean("icon_fill", i == 0).commit(); act.gl.queueEvent(act.pool::holdForReload); act.reloadApps(); });
-        choice("Meta system apps", new String[]{"Hide", "Show"}, Apps.hideSystem(act) ? 0 : 1,
-                i -> { ui().edit().putBoolean("hide_sys", i == 0).commit(); act.gl.queueEvent(act.pool::holdForReload); act.reloadApps(); });
-        card.addView(text("Hide: only what Meta's own Library shows (Files, Browser, Gallery, Store...), plus helper "
-                + "apps like Termux:API and Termux:Boot.", 11, 0x90f4e8ff));
+        choice("Hide system apps", new String[]{"All", "Unlaunchable", "None"}, Apps.hideMode(act),
+                i -> { ui().edit().putInt("hide_mode", i).commit(); act.gl.queueEvent(act.pool::holdForReload); act.reloadApps(); });
+        card.addView(text("All: only what Meta's own Library shows (Files, Browser, Gallery, Store, Camera...). "
+                + "Unlaunchable: also shows system apps that open (Clock, Link, Guardian setup, hands tutorial...). "
+                + "None: every app with a launcher entry.", 11, 0x90f4e8ff));
         // (sorting lives in the bar along the bottom of the panel now, Jazzy 2026-11-27)
 
         // the calorie tracker's own settings (its screen is for looking, this is for changing)

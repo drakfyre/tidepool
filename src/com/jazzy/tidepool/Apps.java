@@ -124,8 +124,27 @@ public class Apps {
         // ours (Jazzy): helper apps with nothing to show
         "com.termux.api", "com.termux.boot"));
 
-    /** Gear menu > Tiles > Meta system apps: Hide (default) / Show. */
-    static boolean hideSystem(Context c) { return c.getSharedPreferences("ui", Context.MODE_PRIVATE).getBoolean("hide_sys", true); }
+    /**
+     * The part of META_HIDDEN that really opens something when Tidepool starts it (tested on Fathom 2026-11-27, from
+     * Tidepool itself: Link (xrstreamingclient), the hands tutorial, Guardian setup, Termux:API / Termux:Boot info
+     * screens). (System utilities = Meta's Files + a Clock activity; it isn't on Meta's list, so it always shows.) Everything else on the list was refused (not exported / needs a system
+     * permission: Android Settings, QR reader, clear/void stubs, PC link service) or was never seen on a headset.
+     */
+    static final Set<String> META_LAUNCHABLE = new HashSet<>(java.util.Arrays.asList(
+        "com.oculus.xrstreamingclient", "com.meta.handseducationmodule",
+        "com.oculus.guardiansetup", "com.termux.api", "com.termux.boot"));
+
+    /** Gear menu > Tiles > Hide system apps: 0 = all on META_HIDDEN (default), 1 = only the unlaunchable ones, 2 = none. */
+    static final int HIDE_ALL = 0, HIDE_UNLAUNCHABLE = 1, HIDE_NONE = 2;
+    static int hideMode(Context c) {
+        SharedPreferences ui = c.getSharedPreferences("ui", Context.MODE_PRIVATE);
+        if (ui.contains("hide_mode")) return ui.getInt("hide_mode", HIDE_ALL);
+        return ui.getBoolean("hide_sys", true) ? HIDE_ALL : HIDE_NONE;   // 0.9.7's Hide / Show switch
+    }
+    static boolean hidden(int mode, String pkg) {
+        if (mode == HIDE_NONE || !META_HIDDEN.contains(pkg)) return false;
+        return mode == HIDE_ALL || !META_LAUNCHABLE.contains(pkg);
+    }
 
     static Apps load(Context ctx) {
         long t0 = System.currentTimeMillis();
@@ -133,7 +152,7 @@ public class Apps {
         PackageManager pm = ctx.getPackageManager();
         SharedPreferences pins = ctx.getSharedPreferences("pins", Context.MODE_PRIVATE);
         Set<String> seen = new HashSet<>();
-        boolean hide = hideSystem(ctx);
+        int hideMode = hideMode(ctx);
         List<Object[]> found = new ArrayList<>();   // {ResolveInfo, vr}
         for (String cat : new String[]{"com.oculus.intent.category.VR", Intent.CATEGORY_LAUNCHER}) {
             Intent q = new Intent(Intent.ACTION_MAIN).addCategory(cat);
@@ -141,7 +160,7 @@ public class Apps {
                 ActivityInfo ai = ri.activityInfo;
                 if (ai.packageName.equals(ctx.getPackageName())) continue;
                 if (!seen.add(ai.packageName)) continue;   // one tile per app (VR entry wins)
-                if (hide && META_HIDDEN.contains(ai.packageName)) continue;
+                if (hidden(hideMode, ai.packageName)) continue;
                 found.add(new Object[]{ri, cat.startsWith("com.oculus")});
             }
         }

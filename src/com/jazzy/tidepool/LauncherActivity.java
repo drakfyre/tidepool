@@ -621,6 +621,12 @@ public class LauncherActivity extends Activity {
                         } catch (Exception e) { log("atlas dump: " + e); }
                     log("ATLAS dumped " + pool.apps.pages.size());
                 }).start();
+                if (i.hasExtra("hide_mode")) { int hm = i.getIntExtra("hide_mode", -1); android.content.SharedPreferences.Editor ed = getSharedPreferences("ui", MODE_PRIVATE).edit(); if (hm < 0) ed.remove("hide_mode"); else ed.putInt("hide_mode", hm); ed.commit(); runOnUiThread(LauncherActivity.this::reloadApps); }   // debug: -1 = unset
+                if (i.hasExtra("launch_comp")) runOnUiThread(() -> {   // debug: can Tidepool itself start this component?
+                    String cn = i.getStringExtra("launch_comp");
+                    try { startActivity(new Intent(Intent.ACTION_MAIN).setComponent(android.content.ComponentName.unflattenFromString(cn)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); log("LAUNCHTEST ok " + cn); }
+                    catch (Throwable t) { log("LAUNCHTEST fail " + cn + " " + t); }
+                });
                 if (i.hasExtra("banner_wide")) { getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("banner_wide", i.getBooleanExtra("banner_wide", false)).commit(); runOnUiThread(LauncherActivity.this::reloadApps); }   // debug: odd-shaped OculusDB art -> wide tiles (fitted)
                 if (i.hasExtra("fake_q2")) getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("fake_q2", i.getBooleanExtra("fake_q2", false)).remove("q2_defaults").commit();   // debug: act like a Quest 2 (next start)
                 if (i.hasExtra("hover_x")) { pool.hoverFx = i.getFloatExtra("hover_x", -1); pool.hoverFy = i.getFloatExtra("hover_y", 0.5f); }
