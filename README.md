@@ -86,6 +86,14 @@ app-op, Android asks you to tap to confirm instead.
 - Privacy: the headset asks OculusDB for each installed app's record and cover (OculusDB logs
   visitors' IP, browser and pages; see its [privacy policy](https://oculusdb.rui2015.me/privacy)). Update checks
   contact GitHub. Nothing else leaves the headset; launch counts and settings stay on it.
+- **Calorie tracker privacy: your health data never leaves the headset.** When calorie tracking is on, Tidepool reads
+  the headset's motion sensors, whether it's being worn, and which app is in front (Usage access), and turns them
+  into calorie estimates. It stores them with the weight and goals you enter: daily totals, per-app minutes and a
+  per-minute timeline in Tidepool's private app storage, plus a per-minute log in
+  `Android/data/com.jazzy.tidepool/files/`. None of it is uploaded, shared or sent anywhere (the tracker has no
+  network code; Tidepool only goes online for the art and update checks above). Uninstalling Tidepool deletes all
+  of it, and the gear menu's "Reset today" clears the current day.
+  The numbers are estimates from head motion, not medical measurements.
 
 ## Known issues
 - **Head offset after a reboot** (Jazzy, 2026-11-27). After restarting Fathom, Tidepool saw the head about 0.9 m to
