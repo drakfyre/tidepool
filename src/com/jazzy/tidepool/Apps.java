@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
@@ -31,6 +32,7 @@ public class Apps {
 
     static class App {
         String label, pkg, cls;
+        String cat;                 // the MAIN category it was found under (launch with the same one)
         boolean vr, pinned;
         int color = 0xff6a7cff;     // average icon colour (tile glass tint, galaxy tint on hover)
         int page, cell;             // atlas position (a wide tile uses cell and cell+1)
@@ -39,7 +41,7 @@ public class Apps {
         boolean rowBreak;           // start a new row here (the full list after the favorites)
         App favorite() {            // a copy for the favorites section: same art cell (star included), same app
             App c = new App();
-            c.label = label; c.pkg = pkg; c.cls = cls; c.vr = vr; c.pinned = pinned;
+            c.label = label; c.pkg = pkg; c.cls = cls; c.cat = cat; c.vr = vr; c.pinned = pinned;
             c.color = color; c.page = page; c.cell = cell; c.wide = wide; c.favCopy = true;
             return c;
         }
@@ -190,15 +192,20 @@ public class Apps {
         SharedPreferences pins = ctx.getSharedPreferences("pins", Context.MODE_PRIVATE);
         Set<String> seen = new HashSet<>();
         int hideMode = hideMode(ctx);
-        List<Object[]> found = new ArrayList<>();   // {ResolveInfo, vr}
-        for (String cat : new String[]{"com.oculus.intent.category.VR", Intent.CATEGORY_LAUNCHER}) {
+        List<Object[]> found = new ArrayList<>();   // {ResolveInfo, vr, category}
+        // INFO: older Quest VR games (Oculus Mobile SDK era, e.g. Until You Fall, Vader Immortal 2) mark their
+        // main activity MAIN + INFO instead of LAUNCHER or the VR category. Meta's own system stubs use INFO too,
+        // so only non-system apps count there (the classic Library is added on its own below).
+        for (String cat : new String[]{"com.oculus.intent.category.VR", Intent.CATEGORY_LAUNCHER, Intent.CATEGORY_INFO}) {
+            boolean info = cat.equals(Intent.CATEGORY_INFO);
             Intent q = new Intent(Intent.ACTION_MAIN).addCategory(cat);
             for (ResolveInfo ri : pm.queryIntentActivities(q, 0)) {
                 ActivityInfo ai = ri.activityInfo;
                 if (ai.packageName.equals(ctx.getPackageName())) continue;
+                if (info && (ai.applicationInfo.flags & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0) continue;
                 if (!seen.add(ai.packageName)) continue;   // one tile per app (VR entry wins)
                 if (hidden(hideMode, ai.packageName)) continue;
-                found.add(new Object[]{ri, cat.startsWith("com.oculus")});
+                found.add(new Object[]{ri, !cat.equals(Intent.CATEGORY_LAUNCHER), cat});
             }
         }
         // the classic pre-Navigator library (Meta tagged it INFO, not LAUNCHER); Jazzy likes it
@@ -207,12 +214,14 @@ public class Apps {
         List<ResolveInfo> libs = pm.queryIntentActivities(lib, 0);
         ResolveInfo libRi = libs.isEmpty() ? null : libs.get(0);
 
+        java.io.File artRoot = ArtCache.root(ctx);
         for (Object[] f : found) {
             ResolveInfo ri = (ResolveInfo) f[0];
             App app = new App();
             app.pkg = ri.activityInfo.packageName;
             app.cls = ri.activityInfo.name;
             app.vr = (Boolean) f[1];
+            if (f.length > 2) app.cat = (String) f[2];
             CharSequence l = ri.loadLabel(pm);
             app.label = l == null ? "" : l.toString().trim();
             if (looksLikeClass(app.label)) {   // no activity label: try the app's, else hide system stubs
@@ -220,9 +229,14 @@ public class Apps {
                 app.label = al == null ? "" : al.toString().trim();
                 if (looksLikeClass(app.label)) {
                     if (app.pkg.startsWith("com.oculus.") || app.pkg.startsWith("com.meta.")) continue;
+                    String store = storeName(artRoot, app.pkg);   // e.g. Vader Immortal 2's APK label is its package name
                     String[] seg = app.pkg.split("\\.");
-                    app.label = seg[seg.length - 1];
+                    app.label = store != null ? store : seg[seg.length - 1];
                 }
+            }
+            if (app.label.indexOf(' ') < 0) {   // "UntilYouFall" -> the Store's "Until You Fall" (same letters only)
+                String store = storeName(artRoot, app.pkg);
+                if (store != null && squash(store).equals(squash(app.label))) app.label = store;
             }
             app.pinned = pins.getBoolean(app.pkg + "/" + app.cls, false);
             a.list.add(app);
@@ -242,7 +256,6 @@ public class Apps {
         if (style == ICONS) style = SQUARE;   // no Icons-only mode any more: Store art + Fill / Small icon for the rest
         // Store-art mode, app without Store art: fill the tile with its icon like art (Jazzy's experiment) or the classic small icon
         boolean fillIcons = ctx.getSharedPreferences("ui", Context.MODE_PRIVATE).getBoolean("icon_fill", true);
-        java.io.File artRoot = ArtCache.root(ctx);
         // OculusDB's "square" cover is sometimes another shape (STRIDE: Fates = a 1024x307 banner). By default such art
         // is ignored (the app gets its icon, Jazzy's pick); prefs ui "banner_wide" (no menu yet) turns wide ones into
         // wide tiles instead, fitted whole by drawArtCell.
@@ -462,6 +475,20 @@ public class Apps {
             c.drawText("\u2605", x0 + cw - CELL * 0.07f, y0 + CELL * 0.15f, p);
         }
     }
+
+    /** The Store display name from Tidepool's OculusDB record cache (newest mapping file), or null. */
+    static String storeName(java.io.File artRoot, String pkg) {
+        try {
+            java.io.File[] fs = new java.io.File(artRoot, pkg).listFiles((d, n) -> n.startsWith("oculusdb-2") && n.endsWith(".json"));
+            if (fs == null || fs.length == 0) return null;
+            java.util.Arrays.sort(fs, (x, y) -> y.getName().compareTo(x.getName()));   // names start with the date
+            byte[] b = java.nio.file.Files.readAllBytes(fs[0].toPath());
+            org.json.JSONObject o = new org.json.JSONObject(new String(b, "UTF-8"));
+            String n = o.optString("displayName", o.optString("display_name", "")).trim();
+            return n.isEmpty() ? null : n;
+        } catch (Throwable t) { return null; }
+    }
+    static String squash(String s) { return s.replaceAll("[^\\p{L}\\p{N}]", "").toLowerCase(java.util.Locale.ROOT); }
 
     static boolean looksLikeClass(String s) {
         return s.isEmpty() || (s.indexOf('.') > 0 && s.indexOf(' ') < 0);

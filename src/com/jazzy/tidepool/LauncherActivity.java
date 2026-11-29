@@ -426,7 +426,7 @@ public class LauncherActivity extends Activity {
 
     void launch(Apps.App app) {
         Intent i = new Intent(Intent.ACTION_MAIN).setComponent(app.comp())
-                .addCategory(app.vr ? "com.oculus.intent.category.VR" : Intent.CATEGORY_LAUNCHER)
+                .addCategory(app.cat != null ? app.cat : app.vr ? "com.oculus.intent.category.VR" : Intent.CATEGORY_LAUNCHER)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
         Apps.recordLaunch(this, app);
         launchedSinceSort = true;
