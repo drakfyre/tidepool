@@ -463,8 +463,9 @@ public class LauncherActivity extends Activity {
     // ---------------------------------------------------------------- sort bar (bottom of the panel)
     FlowRow sortBar;
     final TextView[] sortChips = new TextView[Apps.SORT_NAMES.length];   // indexed by sort mode
-    /** Left-to-right order of the buttons (Jazzy: Most used on the far right). */
-    static final int[] SORT_BAR_ORDER = {Apps.SORT_AZ, Apps.SORT_RECENT, Apps.SORT_UPDATED, Apps.SORT_INSTALLED, Apps.SORT_MOST};
+    /** Left-to-right order of the buttons (Jazzy: Most used on the far right of the usual ones; the 🔥 calorie sorts after, tracker only). */
+    static final int[] SORT_BAR_ORDER = {Apps.SORT_AZ, Apps.SORT_RECENT, Apps.SORT_UPDATED, Apps.SORT_INSTALLED, Apps.SORT_MOST,
+            Apps.SORT_KCAL, Apps.SORT_RATE};
 
     /** The sort buttons along the bottom (under the gear menu's scrim); they wrap onto extra centred lines on a narrow panel. */
     void buildSortBar(FrameLayout root) {
@@ -556,6 +557,10 @@ public class LauncherActivity extends Activity {
             sortChips[i].setBackground(g);
             sortChips[i].setTextColor(on ? 0xffffffff : 0xfff4e8ff);
         }
+        // 🔥 sorts only with the calorie tracker on (they still work from saved history if it was on and is now off)
+        int fire = Features.tracking(this) ? View.VISIBLE : View.GONE;
+        sortChips[Apps.SORT_KCAL].setVisibility(fire);
+        sortChips[Apps.SORT_RATE].setVisibility(fire);
         boolean show = Features.launcher(this) && (tracker == null || !tracker.open);
         if (show && sortBar.getVisibility() != View.VISIBLE) {
             sortBar.setAlpha(0); sortBar.setVisibility(View.VISIBLE);

@@ -54,8 +54,36 @@ public class Apps {
     static final int WIDE = 0, SQUARE = 1, ICONS = 2;
 
     // ---------------------------------------------------------------- sorting (favorites are also copied to the top, same order)
-    static final int SORT_AZ = 0, SORT_RECENT = 1, SORT_MOST = 2, SORT_UPDATED = 3, SORT_INSTALLED = 4;
-    static final String[] SORT_NAMES = {"A to Z", "Recently used", "Most used", "Recently updated", "Recently installed"};
+    static final int SORT_AZ = 0, SORT_RECENT = 1, SORT_MOST = 2, SORT_UPDATED = 3, SORT_INSTALLED = 4, SORT_KCAL = 5, SORT_RATE = 6;
+    static final String[] SORT_NAMES = {"A to Z", "Recently used", "Most used", "Recently updated", "Recently installed",
+            "\uD83D\uDD25 Total", "\uD83D\uDD25 Rate"};
+    /** 🔥 Rate needs this much active time in an app before its kcal/active-minute counts (a few seconds of flailing isn't a rate). */
+    static final double RATE_MIN_ACTIVE_S = 180;
+
+    /**
+     * All-time calories per package from the tracker's history.json (days.*.apps.<pkg>: kcal, active_s):
+     * [kcal, active seconds]. Days imported from CalHUD have no per-app data and add nothing.
+     */
+    static java.util.Map<String, double[]> burnByApp(Context ctx) {
+        java.util.HashMap<String, double[]> out = new java.util.HashMap<>();
+        org.json.JSONObject days = TrackerStore.read(ctx, TrackerStore.HISTORY).optJSONObject("days");
+        if (days == null) return out;
+        for (java.util.Iterator<String> d = days.keys(); d.hasNext(); ) {
+            org.json.JSONObject apps = days.optJSONObject(d.next());
+            apps = apps == null ? null : apps.optJSONObject("apps");
+            if (apps == null) continue;
+            for (java.util.Iterator<String> it = apps.keys(); it.hasNext(); ) {
+                String pkg = it.next();
+                org.json.JSONObject a = apps.optJSONObject(pkg);
+                if (a == null) continue;
+                double[] t = out.get(pkg);
+                if (t == null) out.put(pkg, t = new double[2]);
+                t[0] += a.optDouble("kcal", 0);
+                t[1] += a.optDouble("active_s", 0);
+            }
+        }
+        return out;
+    }
 
     /** Launches are counted by Tidepool itself (prefs "usage": key.t = last launch ms, key.n = count). */
     static void recordLaunch(Context ctx, App app) {
@@ -81,6 +109,7 @@ public class Apps {
                 else month = usm.queryAndAggregateUsageStats(now - 30L * 86400_000L, now);
             } catch (Exception e) { Log.w(LauncherActivity.TAG, "usage stats", e); }
         }
+        java.util.Map<String, double[]> burn = mode == SORT_KCAL || mode == SORT_RATE ? burnByApp(ctx) : null;
         final java.util.HashMap<App, Long> key = new java.util.HashMap<>();
         for (App a : list) {
             String k = a.pkg + "/" + a.cls;
@@ -97,6 +126,13 @@ public class Apps {
             }
             else if (mode == SORT_UPDATED) { try { v = pm.getPackageInfo(a.pkg, 0).lastUpdateTime; } catch (Exception ignored) { } }
             else if (mode == SORT_INSTALLED) { try { v = pm.getPackageInfo(a.pkg, 0).firstInstallTime; } catch (Exception ignored) { } }
+            else if (burn != null) {
+                double[] b = burn.get(a.pkg);
+                if (b == null) v = 0;
+                else if (mode == SORT_KCAL) v = Math.round(b[0] * 100);   // centi-kcal
+                // kcal per active minute (x1000); apps with too little active time go after every rated app, by total
+                else v = b[1] >= RATE_MIN_ACTIVE_S ? 1_000_000_000L + Math.round(b[0] / (b[1] / 60) * 1000) : Math.round(b[0] * 100);
+            }
             key.put(a, v);
         }
         Collections.sort(list, (x, y) -> {
