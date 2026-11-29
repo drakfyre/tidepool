@@ -183,6 +183,11 @@ class SettingsMenu {
                 + "Unlaunchable: also shows system apps that open (Camera's sharing panel, Link, Guardian setup, hands tutorial...). "
                 + "None: every app with a launcher entry.", 11, 0x90f4e8ff));
         // (sorting lives in the bar along the bottom of the panel now, Jazzy 2026-11-27)
+        if (ft) {
+            choice("\uD83D\uDD25 Rate per", new String[]{"Head time", "Active time"}, Apps.rateHead(act) ? 0 : 1,
+                    i -> { ui().edit().putBoolean("rate_head", i == 0).commit(); act.gl.queueEvent(act.pool::holdForReload); act.reloadApps(); });
+            card.addView(text("\uD83D\uDD25 Rate sort: calories per minute with the headset on in that app, or per minute of active movement only.", 11, 0x90f4e8ff));
+        }
 
         // the calorie tracker's own settings (its screen is for looking, this is for changing)
         if (ft) {

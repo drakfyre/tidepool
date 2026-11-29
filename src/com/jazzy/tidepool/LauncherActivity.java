@@ -646,6 +646,7 @@ public class LauncherActivity extends Activity {
                     catch (Throwable t) { log("LAUNCHTEST fail " + cn + " " + t); }
                 });
                 if (i.hasExtra("banner_wide")) { getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("banner_wide", i.getBooleanExtra("banner_wide", false)).commit(); runOnUiThread(LauncherActivity.this::reloadApps); }   // debug: odd-shaped OculusDB art -> wide tiles (fitted)
+                if (i.hasExtra("rate_head")) { getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("rate_head", i.getBooleanExtra("rate_head", true)).commit(); runOnUiThread(LauncherActivity.this::reloadApps); }   // 🔥 Rate per head (true) / active (false) minute
                 if (i.hasExtra("fake_q2")) getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("fake_q2", i.getBooleanExtra("fake_q2", false)).remove("q2_defaults").commit();   // debug: act like a Quest 2 (next start)
                 if (i.hasExtra("hover_x")) { pool.hoverFx = i.getFloatExtra("hover_x", -1); pool.hoverFy = i.getFloatExtra("hover_y", 0.5f); }
                 if (i.hasExtra("resurface")) pool.resurface();

@@ -59,12 +59,14 @@ public class Apps {
     static final int SORT_AZ = 0, SORT_RECENT = 1, SORT_MOST = 2, SORT_UPDATED = 3, SORT_INSTALLED = 4, SORT_KCAL = 5, SORT_RATE = 6;
     static final String[] SORT_NAMES = {"A to Z", "Recently used", "Most used", "Recently updated", "Recently installed",
             "\uD83D\uDD25 Total", "\uD83D\uDD25 Rate"};
-    /** 🔥 Rate needs this much active time in an app before its kcal/active-minute counts (a few seconds of flailing isn't a rate). */
+    /** 🔥 Rate needs this much time (head or active, per {@link #rateHead}) in an app before its kcal/minute counts (a few seconds of flailing isn't a rate). */
     static final double RATE_MIN_ACTIVE_S = 180;
+    /** 🔥 Rate = kcal per on-head minute (default, Jazzy 2026-11-29) or per ACTIVE minute (prefs ui rate_head=false). */
+    static boolean rateHead(Context ctx) { return ctx.getSharedPreferences("ui", Context.MODE_PRIVATE).getBoolean("rate_head", true); }
 
     /**
      * All-time calories per package from the tracker's history.json (days.*.apps.<pkg>: kcal, active_s):
-     * [kcal, active seconds]. Days imported from CalHUD have no per-app data and add nothing.
+     * [kcal, active seconds, on-head seconds]. Days imported from CalHUD have no per-app data and add nothing.
      */
     static java.util.Map<String, double[]> burnByApp(Context ctx) {
         java.util.HashMap<String, double[]> out = new java.util.HashMap<>();
@@ -79,9 +81,10 @@ public class Apps {
                 org.json.JSONObject a = apps.optJSONObject(pkg);
                 if (a == null) continue;
                 double[] t = out.get(pkg);
-                if (t == null) out.put(pkg, t = new double[2]);
+                if (t == null) out.put(pkg, t = new double[3]);
                 t[0] += a.optDouble("kcal", 0);
                 t[1] += a.optDouble("active_s", 0);
+                t[2] += a.optDouble("s", 0);
             }
         }
         return out;
@@ -112,6 +115,7 @@ public class Apps {
             } catch (Exception e) { Log.w(LauncherActivity.TAG, "usage stats", e); }
         }
         java.util.Map<String, double[]> burn = mode == SORT_KCAL || mode == SORT_RATE ? burnByApp(ctx) : null;
+        final int rateIdx = rateHead(ctx) ? 2 : 1;
         final java.util.HashMap<App, Long> key = new java.util.HashMap<>();
         for (App a : list) {
             String k = a.pkg + "/" + a.cls;
@@ -132,8 +136,8 @@ public class Apps {
                 double[] b = burn.get(a.pkg);
                 if (b == null) v = 0;
                 else if (mode == SORT_KCAL) v = Math.round(b[0] * 100);   // centi-kcal
-                // kcal per active minute (x1000); apps with too little active time go after every rated app, by total
-                else v = b[1] >= RATE_MIN_ACTIVE_S ? 1_000_000_000L + Math.round(b[0] / (b[1] / 60) * 1000) : Math.round(b[0] * 100);
+                // kcal per head/active minute (x1000); apps with too little time go after every rated app, by total
+                else v = b[rateIdx] >= RATE_MIN_ACTIVE_S ? 1_000_000_000L + Math.round(b[0] / (b[rateIdx] / 60) * 1000) : Math.round(b[0] * 100);
             }
             key.put(a, v);
         }
