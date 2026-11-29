@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.jazzy.tidepool"
-    android:versionCode="17"
-    android:versionName="0.9.71">
+    android:versionCode="18"
+    android:versionName="0.9.72">
 
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="34" />
     <uses-feature android:glEsVersion="0x00030000" android:required="true" />
@@ -48,7 +48,7 @@
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|touchscreen|uiMode|density|fontScale">
             <meta-data android:name="com.oculus.vrshell.supports_free_resizing" android:value="true" />
-            <layout android:defaultWidth="671dp" android:defaultHeight="500dp" />
+            <layout android:defaultWidth="720dp" android:defaultHeight="560dp" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

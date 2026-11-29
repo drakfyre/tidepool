@@ -173,7 +173,7 @@ while resumed and needs two matching readings to switch between the room and the
 ## 8. Panel size
 
 - Horizon opens 2D apps at 1024×640 dp unless the activity has a `<layout android:defaultWidth/Height>`
-  element (Tidepool: 671×500 dp).
+  element (Tidepool: 720×560 dp).
 - `<meta-data android:name="com.oculus.vrshell.supports_free_resizing" android:value="true"/>` allows free
   resizing.
 - Resize from code: `horizonos.view.WindowExt.requestWindowResize(Window, widthPx, heightPx)` (decor

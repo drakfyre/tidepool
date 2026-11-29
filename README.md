@@ -81,7 +81,7 @@ app-op, Android asks you to tap to confirm instead.
 - **Gear menu** (top-right, 0.9): volume + mute, sound position strength (Off/Gentle/Normal/Strong), art style
   (Wide/Square/Icons), sort (A to Z / Recently used / Most used / Recently updated / Recently installed; favorites first, in the same order; with Usage access Recently/Most used use Android's system-wide records (last used, 30-day foreground time; Horizon shell packages excluded), else launches
   counted by Tidepool itself in prefs "usage"), effects (wet tiles, fish, galaxy on/off), window size (save current as the
-  default / reset to the standard 671x500 dp). The panel no longer auto-remembers every resize. Top-left stays the
+  default / reset to the standard 720x560 dp). The panel no longer auto-remembers every resize. Top-left stays the
   background button.
 
 ## Credits + privacy

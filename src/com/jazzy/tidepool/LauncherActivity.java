@@ -580,7 +580,7 @@ public class LauncherActivity extends Activity {
         try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) { return "?"; }
     }
 
-    // window size: the panel opens at a saved default (gear menu), else the manifest's standard 671 x 500 dp
+    // window size: the panel opens at a saved default (gear menu), else the manifest's standard 720 x 560 dp (900 x 700 px on Quest 3)
     void saveDefaultSize() {
         View d = getWindow().getDecorView();
         if (d.getWidth() < 200 || d.getHeight() < 200) return;
@@ -591,7 +591,7 @@ public class LauncherActivity extends Activity {
     void resetDefaultSize() {
         getSharedPreferences("ui", MODE_PRIVATE).edit().remove("def_w").remove("def_h").apply();
         float dn = getResources().getDisplayMetrics().density;
-        requestResize(Math.round(671 * dn), Math.round(500 * dn));
+        requestResize(Math.round(720 * dn), Math.round(560 * dn));
         log("SIZE default reset");
     }
 
