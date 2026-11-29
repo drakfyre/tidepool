@@ -245,6 +245,15 @@ public class Apps {
             app.pinned = pins.getBoolean(app.pkg + "/" + app.cls, false);
             a.list.add(app);
         }
+        // Two tiles, one name (STRIDE: Fates' APK calls itself plain "STRIDE"): those take their longer Store name.
+        // Only on a clash, so short names like "Startenders" don't grow into full Store titles.
+        java.util.HashMap<String, Integer> names = new java.util.HashMap<>();
+        for (App x : a.list) names.merge(x.label.toLowerCase(java.util.Locale.ROOT), 1, Integer::sum);
+        for (App x : a.list) {
+            if (names.get(x.label.toLowerCase(java.util.Locale.ROOT)) < 2) continue;
+            String store = storeName(artRoot, x.pkg);
+            if (store != null && store.length() > x.label.length() && squash(store).startsWith(squash(x.label))) x.label = store;
+        }
         if (libRi != null) {
             App app = new App();
             app.pkg = libRi.activityInfo.packageName;
