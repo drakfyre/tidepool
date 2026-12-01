@@ -302,6 +302,12 @@ Termux:X11 alike. It's luck in the shell's own timing. An app can't pre-store a 
 off), and it can't ask the shell to capture earlier. CPU load didn't clearly help.
 Count successes from logcat: a `PanelMinimized` with no `not found or not visible` line after it.
 
+**The favicon tile is out of reach too:** its `iconUri` (plus a `displayName`) comes from the shell's
+`contentDisplayName` IPC (`com.oculus.vrshell.privateipc.AppMenuIPCService`, how the Browser gives tabs a
+favicon). That service requires `com.oculus.vrshell.permission.ACCESS_PRIVATE_IPC`, which is
+`signature|preinstalled|knownSigner`, so sideloaded apps can't call it, not even with adb grants.
+For our apps the text tile is the floor, and its text is the app's `android:label`.
+
 ## Finding things yourself
 
 - **Reflection dumps:** `--ez dump_vw true` writes Horizon window API signatures to `files/vw.txt`.
