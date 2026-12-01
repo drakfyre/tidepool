@@ -277,6 +277,31 @@ AudioTrack) adds only each sound's **offset from the panel centre**, as heard fr
 - Render shared expensive fields once per frame into a texture (the water heightmap went from 4× per pixel
   per eye to once per frame: sea 8.9 → 3.2 ms).
 
+## 13. Minimized-window tiles (screenshot vs icon vs text), investigated 2026-12-01
+
+The minimized tray ("bloom", `com.oculus.panelapp.bloom`, in VrShell.apk) picks each tile in this order
+(`BloomPreviewLoader`; telemetry `preview_type`):
+1. **snapshot**: `BloomVwrSnapshotProvider` → `VolumetricWindowManager.getWindowSnapshot` (2 s timeout)
+   → `HorizonOsWindowManagerUtils.getOrTakeTaskSnapshot` → `ATMS.getTaskSnapshot(task, lowRes, takeIfNeeded)`.
+2. **landscape**: Meta Store art from AppManager (`PackageInfo` images "2"/"3"). Sideloaded apps have none.
+3. **favicon**
+4. **text**: the app name in a box. This is where sideloaded apps land whenever the snapshot fails.
+
+There is also a server-side `oculus_systemshell:oculus_vrshell_bloom_package_exclusion_list` (it was empty here).
+
+**Why snapshots are rare:** Horizon disables Android's snapshot cache (`dumpsys window`: `mSnapshotEnabled=false`;
+`recordSnapshotInner` bails on `shouldDisableSnapshots()`). Nothing is ever stored, so the shell has to
+capture live, and `takeTaskSnapshot` needs the task to still be **visible**. About 0.6–0.7 s after
+`VisibilityRequestController SubmitRequest: PanelMinimized`, the shell hides the window and asks for the
+snapshot within ~±50 ms of each other. Usually the hide wins: logcat shows
+`takeTaskSnapshot: taskId=N not found or not visible` → text tile. When the hide happens to be slow
+(`wm_stop_activity` at ~1.0–1.1 s instead of ~0.65 s), the snapshot wins → screenshot tile.
+
+Measured: 1 of 6 minimizes idle and ~3 of 19 with all 6 CPU cores loaded, across Tidepool, Termux and
+Termux:X11 alike. It's luck in the shell's own timing. An app can't pre-store a snapshot (the cache is
+off), and it can't ask the shell to capture earlier. CPU load didn't clearly help.
+Count successes from logcat: a `PanelMinimized` with no `not found or not visible` line after it.
+
 ## Finding things yourself
 
 - **Reflection dumps:** `--ez dump_vw true` writes Horizon window API signatures to `files/vw.txt`.
