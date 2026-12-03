@@ -55,6 +55,11 @@ final class TrackerPages {
         stepper("Pop-up every", "milestone_kcal", s.milestoneKcal, 5, 5, 500, "%.0f kcal");
         m.choice("Count resting calories", new String[]{"Only while active", "All the time"}, s.countResting ? 1 : 0,
                 i -> TrackerStore.putSetting(act, "count_resting", i == 1));
+        m.choice("Grace after midnight", new String[]{"Off", "On"}, s.grace ? 1 : 0,
+                i -> TrackerStore.putSetting(act, "grace", i == 1));
+        stepper("Grace ends after", "grace_min", s.graceMin, 1, 1, 30, "%.0f min resting");
+        m.card.addView(m.text("With grace on, a workout that's still going at midnight keeps counting toward the day "
+                + "before (only active time), until you've had that many minutes without active time. 🌙", 10, 0x80f4e8ff));
         m.choice("Tracking", new String[]{"Running", "Paused"}, s.paused ? 1 : 0,
                 i -> TrackerStore.putSetting(act, "paused", i == 1));
         SettingsMenu.Flow rf = m.flow();

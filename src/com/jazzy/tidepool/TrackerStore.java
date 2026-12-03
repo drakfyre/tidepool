@@ -62,7 +62,8 @@ final class TrackerStore {
     static final class Settings {
         static final double DEFAULT_ACTIVE_MET = 2.5;
         double weightKg = 70, milestoneKcal = 25, goalKcal = 300, goalActiveMin = 45, activeMet = DEFAULT_ACTIVE_MET;
-        boolean paused, countResting;
+        double graceMin = 5;
+        boolean paused, countResting, grace;
         long resetSeq, updateCheckSeq;
 
         static Settings load(Context c) {
@@ -75,6 +76,8 @@ final class TrackerStore {
             s.activeMet = Math.max(1.0, o.optDouble("active_met", s.activeMet));
             s.paused = o.optBoolean("paused", false);
             s.countResting = o.optBoolean("count_resting", false);
+            s.grace = o.optBoolean("grace", false);
+            s.graceMin = Math.max(1, Math.min(60, o.optDouble("grace_min", s.graceMin)));
             s.resetSeq = o.optLong("reset_seq", 0);
             s.updateCheckSeq = o.optLong("update_check_seq", 0);
             return s;

@@ -103,6 +103,15 @@ app-op, Android asks you to tap to confirm instead.
   network code; Tidepool only goes online for the art and update checks above). Uninstalling Tidepool deletes all
   of it, and the gear menu's "Reset today" clears the current day.
   The numbers are estimates from head motion, not medical measurements.
+- **Grace after midnight** (gear menu > Calorie tracker, off by default): if you were active in the last few minutes
+  (default 5, "Grace ends after") when the clock passes midnight, the day doesn't roll over yet: your workout keeps
+  counting toward the day before, so you can still make its goal. Only active time earns calories during grace (even
+  with "Count resting calories" on). Grace ends at the first stretch of that many minutes without active time, when
+  you take the headset off, the screen turns off or tracking is paused, or 6 hours after midnight at most. The pill
+  and Today show a 🌙 while it lasts; the day before's timeline grows extra columns past 24:00 (moonlit, after a
+  dashed midnight line), and the next day's timeline shows its first minutes as a band "counted for the day before".
+  Days with grace get a 🌙 in the calendar. Test hook: `--el clock <epoch ms>` runs a virtual clock (1 s per fake
+  epoch; 0 = real time) and `--es forget <day>` deletes a made-up day.
 
 ## Known issues
 - **Head offset after a reboot** (Jazzy, 2026-11-27). After restarting Fathom, Tidepool saw the head about 0.9 m to

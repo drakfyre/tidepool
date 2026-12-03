@@ -894,7 +894,7 @@ public class LauncherActivity extends Activity {
                 org.json.JSONObject o = TrackerStore.read(LauncherActivity.this, TrackerStore.LIVE);
                 double kcal = o.optDouble("kcal", 0), goal = o.optDouble("goal_kcal", 300);
                 if (TrackerService.unavailable(o.optString("state", ""))) kcalBtn.setText("🔥 ⚠ No sensor");
-                else kcalBtn.setText(String.format(java.util.Locale.US, "🔥 %.0f / %.0f", kcal, goal) + (kcal >= goal ? "  ✨" : ""));
+                else kcalBtn.setText((o.optBoolean("in_grace", false) ? "🌙 " : "") + String.format(java.util.Locale.US, "🔥 %.0f / %.0f", kcal, goal) + (kcal >= goal ? "  ✨" : ""));
             }
             kcalBtn.postDelayed(this, 2000);
         }

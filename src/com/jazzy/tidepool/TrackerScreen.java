@@ -131,7 +131,7 @@ final class TrackerScreen {
 
     final Runnable tick = new Runnable() {   // live numbers on Today / today's Day view
         public void run() {
-            if (open && (view == TODAY || (view == DAY && today().equals(dayKey)))) show(view);
+            if (open && (view == TODAY || (view == DAY && (today().equals(dayKey) || liveDay().equals(dayKey))))) show(view);
             root.postDelayed(this, view == TODAY ? 2000 : 15000);
         }
     };
@@ -151,9 +151,13 @@ final class TrackerScreen {
     JSONObject live() { return TrackerStore.read(act, TrackerStore.LIVE); }
     JSONObject history() { return TrackerStore.read(act, TrackerStore.HISTORY); }
 
-    /** A day's totals: today's from live.json (fresher), others from history.json. */
+    /** The day the tracker is counting: today, or yesterday during grace after midnight. */
+    String liveDay() { return live().optString("day", today()); }
+
+    /** A day's totals: the counted day's from live.json (fresher), others from history.json. */
     JSONObject dayData(String key) {
-        if (today().equals(key)) { JSONObject l = live(); if (l.length() > 0) return l; }
+        JSONObject l = live();
+        if (key.equals(l.optString("day", today())) && l.length() > 0) return l;
         JSONObject days = history().optJSONObject("days");
         JSONObject d = days != null ? days.optJSONObject(key) : null;
         return d != null ? d : new JSONObject();
@@ -189,12 +193,27 @@ final class TrackerScreen {
         long actS = l.optLong("active_s", 0);
         double goalMin = l.optDouble("goal_active_min", s.goalActiveMin);
         TextView big = text(String.format(Locale.US, "🔥 %.0f", kcal), 34, 0xffffffff);
-        TextView of = text(String.format(Locale.US, "  of %.0f kcal today", goal) + (kcal >= goal ? "  ✨ goal reached!" : ""), 15, PINK);
+        boolean grace = l.optBoolean("in_grace", false);
+        String forDay = grace ? "for " + TrackerService.weekday(l.optString("day")) : "today";
+        TextView of = text(String.format(Locale.US, "  of %.0f kcal %s", goal, forDay) + (kcal >= goal ? "  ✨ goal reached!" : ""), 15, PINK);
         LinearLayout r = new LinearLayout(act);
         r.setGravity(Gravity.BOTTOM);
         r.addView(big); r.addView(of);
         content.addView(r);
         bar(kcal / Math.max(1, goal), 0xffff7fbf, 12);
+        if (grace) {
+            long left = l.optLong("grace_left_s", 0);
+            TextView g = text(String.format(Locale.US, "🌙 Grace time: you were still going at midnight, so this still counts for %s. "
+                    + "It ends after %.0f min without active time (%d:%02d left if you stop now).",
+                    TrackerService.weekday(l.optString("day")), s.graceMin, left / 60, left % 60), 13, 0xffc9b8ff);
+            GradientDrawable gb = new GradientDrawable();
+            gb.setCornerRadius(dp(12)); gb.setColor(0x334a3a9a); gb.setStroke(dp(1), 0x66c9b8ff);
+            g.setBackground(gb);
+            g.setPadding(dp(10), dp(6), dp(10), dp(7));
+            LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(-1, -2);
+            glp.setMargins(0, dp(8), 0, 0);
+            content.addView(g, glp);
+        }
         content.addView(pad(text(String.format(Locale.US, "⏱ %d of %.0f active minutes", actS / 60, goalMin), 15, PINK), 10));
         bar(actS / 60.0 / Math.max(1, goalMin), AQUA, 8);
         long upd = l.optLong("updated_ms", 0);
@@ -215,8 +234,8 @@ final class TrackerScreen {
 
         content.addView(section("Today's apps"));
         appTable(l);
-        TextView more = chip("Today's timeline ›", false);
-        more.setOnClickListener(v -> { dayKey = today(); show(DAY); });
+        TextView more = chip(grace ? "Timeline (" + TrackerService.weekday(l.optString("day")) + ") ›" : "Today's timeline ›", false);
+        more.setOnClickListener(v -> { dayKey = grace ? l.optString("day") : today(); show(DAY); });
         content.addView(pad(more, 8));
         if (!Permissions.usageAccess(act)) {
             TextView allow = chip("Allow Usage access to see calories per app", true);
@@ -286,7 +305,7 @@ final class TrackerScreen {
         content.addView(nav);
         MonthGrid g = new MonthGrid(act, calYear, calMonth);
         content.addView(g, new LinearLayout.LayoutParams(-1, dp(300)));
-        content.addView(pad(text("Purple → amber as a day gets close to its goal, green when it's met, a star well past it. Tap a day to open it.", 11, DIM), 6));
+        content.addView(pad(text("Purple → amber as a day gets close to its goal, green when it's met, a star well past it, 🌙 if it got grace time after midnight. Tap a day to open it.", 11, DIM), 6));
         // month summary
         int days = 0, hits = 0; double sum = 0;
         for (Object[] c : g.cells) if (c != null && (Double) c[1] > 0) { days++; sum += (Double) c[1]; if ((Double) c[1] >= (Double) c[2]) hits++; }
@@ -314,7 +333,7 @@ final class TrackerScreen {
             for (int d = 1; d <= n; d++) {
                 String k = String.format(Locale.US, "%04d-%02d-%02d", y, m + 1, d);
                 JSONObject j = dayData(k);
-                cells[first + d - 1] = new Object[]{d, j.optDouble("kcal", 0), goalOf(j), k};
+                cells[first + d - 1] = new Object[]{d, j.optDouble("kcal", 0), goalOf(j), k, graceKcal(j) > 0};
             }
         }
         @Override protected void onDraw(Canvas c) {
@@ -335,7 +354,7 @@ final class TrackerScreen {
                 if (e[3].equals(t)) { p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(2)); p.setColor(0xffffffff); c.drawRoundRect(r, dp(8), dp(8), p); p.setStyle(Paint.Style.FILL); }
                 p.setColor((Double) e[1] > 0 ? 0xffffffff : DIM);
                 p.setTextSize(dp(12));
-                c.drawText(String.valueOf(e[0]) + (f >= 1.5 ? " ★" : ""), r.centerX(), r.top + dp(15), p);
+                c.drawText(String.valueOf(e[0]) + (f >= 1.5 ? " ★" : "") + ((Boolean) e[4] ? " 🌙" : ""), r.centerX(), r.top + dp(15), p);
                 if ((Double) e[1] > 0) { p.setTextSize(dp(10)); p.setColor(0xe0ffffff); c.drawText(String.format(Locale.US, "%.0f", (Double) e[1]), r.centerX(), r.bottom - dp(6), p); }
             }
         }
@@ -370,6 +389,20 @@ final class TrackerScreen {
         JSONObject d = dayData(dayKey);
         content.addView(pad(text(String.format(Locale.US, "%.0f / %.0f kcal · %s active · %s on your head", d.optDouble("kcal", 0), goalOf(d),
                 min(d.optDouble("active_s", 0)), min(d.optDouble("worn_s", 0))), 13, PINK), 4));
+        // Grace: this day's own (columns past midnight), and the part of this day that went to the day before.
+        JSONObject g = d.optJSONObject("grace");
+        boolean graceNow = d.optBoolean("in_grace", false);
+        if (g != null && (graceNow || g.optDouble("kcal", 0) > 0 || g.optInt("end_min", 0) > 0))
+            content.addView(pad(text(String.format(Locale.US, "🌙 +%.0f kcal, %s active in grace after midnight%s",
+                    g.optDouble("kcal", 0), min(g.optDouble("active_s", 0)),
+                    graceNow ? " (still going)" : g.optInt("end_min", 0) > 0 ? " (until " + hm(g.optInt("end_min")) + ")" : ""), 12, 0xffc9b8ff), 2));
+        int handedBack = 0;   // minutes after midnight that counted for the day before
+        JSONObject pd = dayData(shift(dayKey, -1)), pg = pd.optJSONObject("grace");
+        if (pg != null && pg.optInt("end_min", 0) > 1440) {
+            handedBack = pg.optInt("end_min") - 1440;
+            content.addView(pad(text(String.format(Locale.US, "🌙 0:00–%s counted for %s (grace): %.0f kcal",
+                    hm(pg.optInt("end_min")), TrackerService.weekday(shift(dayKey, -1)), pg.optDouble("kcal", 0)), 12, 0xffc9b8ff), 2));
+        }
         Map<String, double[]>[] bins = timeline(dayKey);
         boolean any = false, anyActive = false;
         for (Map<String, double[]> b : bins) if (b != null) for (double[] v : b.values()) { any = true; if (v[3] > 0) anyActive = true; }
@@ -383,16 +416,36 @@ final class TrackerScreen {
             modes.addView(c, lp);
         }
         content.addView(modes);
+        if (!any && handedBack > 0) any = true;   // still draw the band that went to the day before
         if (!any) content.addView(pad(text("No timeline for this day.", 12, DIM), 8));
         else if (chartMode == 2 && !anyActive) content.addView(pad(text("No active-time data for this day.", 12, DIM), 8));
         else {
-            DayChart dc = new DayChart(act, bins, chartMode);
+            DayChart dc = new DayChart(act, bins, chartMode, handedBack);
             content.addView(dc, new LinearLayout.LayoutParams(-1, dp(190)));
             dc.post(() -> { int[] xy = new int[2]; dc.getLocationInWindow(xy); act.log("CHART at " + xy[0] + "," + xy[1] + " size " + dc.getWidth() + "x" + dc.getHeight() + " bins " + dc.lo + ".." + dc.hi + " mode " + chartMode); });
             content.addView(text("Point at a bar (or touch it) to see what's in it.", 10, 0x80f4e8ff));
         }
         content.addView(section("Apps"));
         appTable(d);
+    }
+
+    /** "0:23" for a minute of the day (past 1440 = after midnight). */
+    static String hm(int minute) { return String.format(Locale.US, "%d:%02d", (minute / 60) % 24, minute % 60); }
+
+    /** The yyyy-MM-dd dd days from key. */
+    static String shift(String key, int dd) {
+        try {
+            SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+            Calendar c = Calendar.getInstance();
+            c.setTime(f.parse(key));
+            c.add(Calendar.DAY_OF_MONTH, dd);
+            return f.format(c.getTime());
+        } catch (Exception e) { return key; }
+    }
+
+    static double graceKcal(JSONObject d) {
+        JSONObject g = d.optJSONObject("grace");
+        return g == null ? 0 : Math.max(g.optDouble("kcal", 0), d.optBoolean("in_grace", false) ? 0.001 : 0);
     }
 
     void step(int dd) {
@@ -406,11 +459,14 @@ final class TrackerScreen {
         } catch (Exception ignored) { }
     }
 
-    /** 144 ten-minute bins: app -> {kcal, seconds, -, active seconds (or 0), has-active flag}, from timeline/<day>.csv
-     *  ("minute,pkg,kcal,seconds[,active_seconds]"; the 5th column is newer) + today's unwritten minutes. */
+    /** Ten-minute bins: app -> {kcal, seconds, active seconds (or 0), has-active flag}, from timeline/<day>.csv
+     *  ("minute,pkg,kcal,seconds[,active_seconds]"; the 5th column is newer) + the counted day's unwritten minutes.
+     *  Bins 0..143 are the day itself; 144+ are grace after its midnight (minutes 1440+). */
+    static final int BINS = 144 + TrackerService.GRACE_MAX_MIN / 10 + 1;
+
     @SuppressWarnings("unchecked")
     Map<String, double[]>[] timeline(String key) {
-        Map<String, double[]>[] bins = new HashMap[144];
+        Map<String, double[]>[] bins = new HashMap[BINS];
         File f = new File(new File(TrackerStore.dir(act), "timeline"), key + ".csv");
         if (f.exists()) try (BufferedReader r = new BufferedReader(new FileReader(f))) {
             String line;
@@ -420,7 +476,7 @@ final class TrackerScreen {
                 try { add(bins, Integer.parseInt(v[0]), v[1], Double.parseDouble(v[2]), Double.parseDouble(v[3]), v.length > 4 ? Double.parseDouble(v[4]) : -1); } catch (Exception ignored) { }
             }
         } catch (Exception ignored) { }
-        if (today().equals(key)) {
+        if (key.equals(liveDay())) {
             JSONArray rec = live().optJSONArray("recent");
             if (rec != null) for (int i = 0; i < rec.length(); i++) {
                 JSONArray e = rec.optJSONArray(i);
@@ -432,7 +488,7 @@ final class TrackerScreen {
 
     /** activeS < 0 = this row has no active-time column (older files). v = {kcal, seconds, active seconds, has active}. */
     static void add(Map<String, double[]>[] bins, int minute, String pkg, double kcal, double s, double activeS) {
-        int b = Math.max(0, Math.min(143, minute / 10));
+        int b = Math.max(0, Math.min(BINS - 1, minute / 10));
         if (bins[b] == null) bins[b] = new HashMap<>();
         double[] v = bins[b].get(pkg);
         if (v == null) bins[b].put(pkg, v = new double[4]);
@@ -446,18 +502,22 @@ final class TrackerScreen {
         final Map<String, double[]>[] bins;
         final int mode;               // 0 kcal, 1 time, 2 active time
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        int lo = 143, hi = 0, sel = -1;
+        int lo = BINS - 1, hi = 0, sel = -1;
+        final int handedBackBins;     // bins at the start that counted for the day before (grace)
         double max = 0.5;
-        DayChart(Context c, Map<String, double[]>[] bins, int mode) {
+        DayChart(Context c, Map<String, double[]>[] bins, int mode, int handedBackMin) {
             super(c);
             this.bins = bins; this.mode = mode;
-            for (int i = 0; i < 144; i++) if (bins[i] != null && !bins[i].isEmpty()) {
+            handedBackBins = (handedBackMin + 9) / 10;
+            if (handedBackBins > 0) { lo = 0; hi = Math.max(hi, handedBackBins - 1); }
+            for (int i = 0; i < BINS; i++) if (bins[i] != null && !bins[i].isEmpty()) {
                 lo = Math.min(lo, i); hi = Math.max(hi, i);
                 double s = 0; for (double[] v : bins[i].values()) s += val(v);
                 max = Math.max(max, s);
             }
             if (mode != 0) max = Math.max(max, 60);   // time modes: at least a full minute scale
-            lo = Math.max(0, (lo / 6) * 6); hi = Math.min(143, ((hi / 6) + 1) * 6 - 1);   // whole hours
+            if (lo > hi) lo = hi = 0;
+            lo = Math.max(0, (lo / 6) * 6); hi = Math.min(BINS - 1, ((hi / 6) + 1) * 6 - 1);   // whole hours
             setFocusable(true);
         }
         /** This app-bin's value in the chart's unit (kcal or seconds). */
@@ -484,6 +544,19 @@ final class TrackerScreen {
             float w = getWidth(), h = getHeight() - dp(18);
             int n = hi - lo + 1;
             float bw = w / n;
+            // Grace: a moonlit band past midnight (this day's extra columns) and over the start of a day
+            // whose first minutes went to the day before, split by a dashed midnight line.
+            p.setColor(0x223f2f8f);
+            if (hi >= 144) c.drawRect((144 - lo) * bw, 0, w, h, p);
+            if (handedBackBins > 0 && lo == 0) c.drawRect(0, 0, handedBackBins * bw, h, p);
+            if (hi >= 144 && lo < 144) {
+                p.setColor(0x99c9b8ff);
+                float mx = (144 - lo) * bw;
+                for (float y = 0; y < h; y += dp(8)) c.drawRect(mx - 1, y, mx + 1, Math.min(h, y + dp(4)), p);
+            }
+            p.setTextSize(dp(10)); p.setColor(0xccc9b8ff);
+            if (hi >= 144) { p.setTextAlign(Paint.Align.LEFT); c.drawText("🌙 grace", (144 - lo) * bw + dp(4), dp(12), p); }
+            if (handedBackBins > 0 && lo == 0) { p.setTextAlign(Paint.Align.LEFT); c.drawText("🌙 ← counted for the day before", dp(4), dp(12), p); }
             for (int i = lo; i <= hi; i++) {
                 if (bins[i] == null) continue;
                 float y = h;
@@ -505,7 +578,7 @@ final class TrackerScreen {
             for (int i = lo; i <= hi + 1; i += step) {   // edge labels hug the edges so they aren't clipped
                 float x = (i - lo) * bw;
                 p.setTextAlign(x < dp(16) ? Paint.Align.LEFT : x > w - dp(16) ? Paint.Align.RIGHT : Paint.Align.CENTER);
-                c.drawText((i / 6) + ":00", x, h + dp(14), p);
+                c.drawText(((i / 6) % 24) + ":00", x, h + dp(14), p);
             }
             if (sel >= 0) tooltip(c, sel, bw, w);
         }
@@ -515,7 +588,7 @@ final class TrackerScreen {
             double total = 0;
             if (bins[b] != null) for (Map.Entry<String, double[]> e : bins[b].entrySet()) if (val(e.getValue()) > 0.0001) { parts.add(e); total += val(e.getValue()); }
             Collections.sort(parts, (x, y) -> Double.compare(val(y.getValue()), val(x.getValue())));
-            String head = String.format(Locale.US, "%d:%02d–%d:%02d  ·  ", b / 6, (b % 6) * 10, (b + 1) / 6, ((b + 1) % 6) * 10) + (parts.isEmpty() ? "nothing" : fmt(total));
+            String head = hm(b * 10) + "–" + hm((b + 1) * 10) + (b >= 144 ? " 🌙 grace" : b < handedBackBins ? " 🌙 counted for the day before" : "") + "  ·  " + (parts.isEmpty() ? "nothing" : fmt(total));
             float ts = dp(11), lh = dp(15), padx = dp(8);
             p.setTextSize(ts); p.setTextAlign(Paint.Align.LEFT);
             float tw = p.measureText(head);

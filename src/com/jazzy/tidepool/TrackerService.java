@@ -53,6 +53,15 @@ public class TrackerService extends Service implements SensorEventListener, Moti
      * so a trailing quiet minute never counts and the live number never jumps backwards.
      */
     static final int ACTIVE_GAP_S = 60;
+    /**
+     * Grace (setting "grace", Jazzy 2026-12-03): if you were active within the last "grace_min" minutes
+     * when the date changes, the day doesn't roll over yet: everything keeps counting toward yesterday
+     * (timeline minutes 1440+, i.e. "24:10"), so a workout that runs past midnight can still make
+     * yesterday's goal. Grace ends at the first second that makes grace_min minutes without active time,
+     * when tracking stops counting (off-head, screen off, paused), or GRACE_MAX_MIN after midnight.
+     * While in grace only active time earns kcal, even with count_resting on.
+     */
+    static final int GRACE_MAX_MIN = 360;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private SensorManager sm;
@@ -85,6 +94,13 @@ public class TrackerService extends Service implements SensorEventListener, Moti
     private int quietSeconds;  // seconds since the last second at or above the active MET, while active
     private int lastMilestone;
     private boolean goalAnnounced;
+    /** Seconds since the last second at or above the active MET (huge while not counting). */
+    private int sinceActiveS = Integer.MAX_VALUE / 2;
+    private boolean inGrace;
+    /** This day's grace after its midnight: kcal and active seconds credited, and the minute it ended (1440+). */
+    private double graceKcal;
+    private long graceActiveS;
+    private int graceEndMin;
     private double lastMet;
     private String state = "starting";
     /** What the current still run has added so far; taken back if it turns out to be off-head. */
@@ -187,8 +203,9 @@ public class TrackerService extends Service implements SensorEventListener, Moti
 
     /** Called once per second of IMU data. */
     @Override public void onEpoch(double enmoMg, double met, double jitter, double turnDeg, double travelM) {
-        rolloverIfNewDay();
+        if (testClockMs != 0 && !testEpoch) return;   // a test is driving a virtual clock: ignore the real IMU
         reloadSettings();
+        rolloverIfNewDay();
 
         WearDetector.Change change = wear.epoch(enmoMg, jitter);
         if (change == WearDetector.Change.TOOK_OFF) {
@@ -205,13 +222,18 @@ public class TrackerService extends Service implements SensorEventListener, Moti
 
         app = apps.current();
         boolean screenOn = pm.isInteractive() || testScreen;
-        boolean counting = screenOn && wear.onHead() && !settings.paused;
+        boolean counting = screenOn && wear.onHead() && !settings.paused && !testOff;
+        if (!counting) sinceActiveS = Integer.MAX_VALUE / 2;
+        else if (met >= settings.activeMet) sinceActiveS = 0;
+        else sinceActiveS++;
+        // Grace ends here (after any take-back above, so that comes off yesterday). This second then counts for the new day.
+        if (inGrace && (sinceActiveS >= graceGapS() || !settings.grace || clockMinute() >= GRACE_MAX_MIN)) endGrace();
         // This second's burn estimate. By default it only counts inside active time (setting
         // "count_resting" = true counts every on-head second, the pre-0.4.2 behaviour).
         double kcal = counting ? MotionEstimator.kcalPerSecond(met, settings.weightKg) : 0;
         if (counting) {
             boolean still = wear.stillRun() > 0;
-            int minute = minuteOfDay();
+            int minute = minute();
             wornSecondsToday++;
             headTravelToday += travelM;
             headTurnToday += turnDeg;
@@ -222,12 +244,13 @@ public class TrackerService extends Service implements SensorEventListener, Moti
                 activeAdd = active ? quietSeconds + 1 : 1;
                 activeSecondsToday += activeAdd;
                 minActiveN += activeAdd;
+                if (inGrace) graceActiveS += activeAdd;
                 active = true;
                 quietSeconds = 0;
                 for (Object[] g : gapKcal) credit((Integer) g[0], (String) g[1], (Double) g[2], false);
                 gapKcal.clear();
                 credit(minute, app, kcal, still);
-            } else if (settings.countResting) {
+            } else if (settings.countResting && !inGrace) {
                 credit(minute, app, kcal, still);
                 if (active && ++quietSeconds >= ACTIVE_GAP_S) { active = false; quietSeconds = 0; }
             } else if (active) {
@@ -257,10 +280,11 @@ public class TrackerService extends Service implements SensorEventListener, Moti
     }
 
     private void checkPopups() {
+        String forDay = inGrace ? "  🌙 for " + weekday(day) : "";
         if (!goalAnnounced && kcalToday >= settings.goalKcal) {
             goalAnnounced = true;
             lastMilestone = (int) (kcalToday / settings.milestoneKcal);
-            postPopup(String.format(Locale.US, "Goal reached! %.0f kcal · %d active min  ✨", kcalToday, activeSecondsToday / 60));
+            postPopup(String.format(Locale.US, "Goal reached! %.0f kcal · %d active min  ✨", kcalToday, activeSecondsToday / 60) + forDay);
             return;
         }
         int milestone = (int) (kcalToday / settings.milestoneKcal);
@@ -268,13 +292,14 @@ public class TrackerService extends Service implements SensorEventListener, Moti
             lastMilestone = milestone;
             int pct = (int) Math.round(100 * kcalToday / settings.goalKcal);
             postPopup(String.format(Locale.US, "%.0f / %.0f kcal (%d%%) · %d active min",
-                kcalToday, settings.goalKcal, pct, activeSecondsToday / 60));
+                kcalToday, settings.goalKcal, pct, activeSecondsToday / 60) + forDay);
         }
     }
 
     /** An in-VR pop-up: PRIORITY_MAX on a high-importance channel is what makes Horizon show it over games. */
     @SuppressWarnings("deprecation")
     private void postPopup(String text) {
+        if (testClockMs != 0) { Log.i(TAG, "TRACKER test popup (not shown): " + text); return; }
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel(POPUP_CHANNEL, "Calorie milestones", NotificationManager.IMPORTANCE_HIGH));
         nm.notify(POPUP_ID, new Notification.Builder(this, POPUP_CHANNEL)
@@ -289,10 +314,19 @@ public class TrackerService extends Service implements SensorEventListener, Moti
     }
 
     // ---------- test hook: fake 1 s epochs, so the rules can be tested without moving ----------
-    private boolean testScreen;
+    private boolean testScreen, testOff, testEpoch;
+    /** Debug: a virtual wall clock (0 = real time) that moves 1 s per fake epoch, so midnight can be crossed in a test. */
+    private long testClockMs;
     private final android.content.BroadcastReceiver testHook = new android.content.BroadcastReceiver() {
         @Override public void onReceive(android.content.Context c, Intent in) {
             if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) == 0) return;
+            if (in.hasExtra("clock")) {   // --el clock <epoch ms> (0 = back to real time)
+                testClockMs = in.getLongExtra("clock", 0);
+                sinceActiveS = Integer.MAX_VALUE / 2;
+                if (testClockMs == 0) testScreen = testOff = false;
+            }
+            if (in.hasExtra("forget")) forgetDay(in.getStringExtra("forget"));   // --es forget yyyy-MM-dd (test days only!)
+            testOff = in.getBooleanExtra("off", testOff);   // --ez off true: as if off-head
             if (in.getBooleanExtra("reset", false)) resetToday();
             if (in.hasExtra("no_sensor")) {   // debug: act as if the headset had no motion sensor (until the tracker restarts)
                 if (sm != null) sm.unregisterListener(TrackerService.this);
@@ -302,10 +336,18 @@ public class TrackerService extends Service implements SensorEventListener, Moti
             testScreen = in.getBooleanExtra("screen", testScreen);
             int n = in.getIntExtra("epochs", 0);
             double enmo = in.getFloatExtra("enmo", 0), jitter = in.getFloatExtra("jitter", 0.01f);
-            for (int k = 0; k < n; k++) onEpoch(enmo, MotionEstimator.metFor(enmo), jitter, 0, 0);
+            testEpoch = true;
+            try {
+                for (int k = 0; k < n; k++) {
+                    if (testClockMs != 0) testClockMs += 1000;
+                    onEpoch(enmo, MotionEstimator.metFor(enmo), jitter, 0, 0);
+                }
+            } finally { testEpoch = false; }
+            if (in.hasExtra("clock") && n == 0) rolloverIfNewDay();
             if (in.getBooleanExtra("flush", false) || n > 0) { flushTimeline(true); saveDay(); writeLive(); }
-            Log.i(TAG, String.format(Locale.US, "TRACKER test: %d epochs enmo %.1f -> kcal %.2f active %d s worn %d s state %s",
-                n, enmo, kcalToday, activeSecondsToday, wornSecondsToday, state));
+            Log.i(TAG, String.format(Locale.US, "TRACKER test: %d epochs enmo %.1f -> day %s kcal %.2f active %d s worn %d s state %s grace %b (%.2f kcal, %d s, end %d)%s",
+                n, enmo, day, kcalToday, activeSecondsToday, wornSecondsToday, state, inGrace, graceKcal, graceActiveS, graceEndMin,
+                testClockMs != 0 ? " clock " + new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date(testClockMs)) : ""));
         }
     };
 
@@ -364,7 +406,8 @@ public class TrackerService extends Service implements SensorEventListener, Moti
         if (unavailable(state)) b.setContentTitle("Tidepool: calorie tracking unavailable")
             .setContentText("This headset's motion sensor isn't available to Tidepool · tap to open");
         else b
-            .setContentTitle(String.format(Locale.US, "Tidepool: %.0f / %.0f kcal today", kcalToday, settings.goalKcal))
+            .setContentTitle(String.format(Locale.US, "Tidepool: %s%.0f / %.0f kcal %s", inGrace ? "🌙 " : "", kcalToday, settings.goalKcal,
+                inGrace ? "for " + weekday(day) + " (grace)" : "today"))
             .setContentText(String.format(Locale.US, "%d / %.0f active min · %s · tap to open Tidepool", activeSecondsToday / 60, settings.goalActiveMin, state.replace('_', ' ')));
         return b
             .setCategory(Notification.CATEGORY_STATUS)
@@ -375,7 +418,28 @@ public class TrackerService extends Service implements SensorEventListener, Moti
             .build();
     }
 
-    private static String today() { return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date()); }
+    private long now() { return testClockMs != 0 ? testClockMs : System.currentTimeMillis(); }
+
+    private String today() { return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date(now())); }
+
+    /** "Tuesday" for a yyyy-MM-dd key. */
+    static String weekday(String key) {
+        try { return new SimpleDateFormat("EEEE", Locale.US).format(new SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(key)); }
+        catch (Exception e) { return key; }
+    }
+
+    /** The yyyy-MM-dd after this one. */
+    static String nextDay(String key) {
+        try {
+            SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+            Calendar c = Calendar.getInstance();
+            c.setTime(f.parse(key));
+            c.add(Calendar.DAY_OF_MONTH, 1);
+            return f.format(c.getTime());
+        } catch (Exception e) { return ""; }
+    }
+
+    private int graceGapS() { return (int) Math.round(settings.graceMin * 60); }
 
     private void loadDay() {
         day = today();
@@ -387,6 +451,11 @@ public class TrackerService extends Service implements SensorEventListener, Moti
         wornSecondsToday = e == null ? 0 : e.optLong("worn_s", 0);
         headTravelToday = e == null ? 0 : e.optDouble("head_m", 0);
         headTurnToday = e == null ? 0 : e.optDouble("head_turn_deg", 0);
+        JSONObject g = e == null ? null : e.optJSONObject("grace");
+        graceKcal = g == null ? 0 : g.optDouble("kcal", 0);
+        graceActiveS = g == null ? 0 : g.optLong("active_s", 0);
+        graceEndMin = g == null ? 0 : g.optInt("end_min", 0);
+        inGrace = false;
         active = false; quietSeconds = 0;
         appsToday.clear();
         pendingMinutes.clear();
@@ -401,9 +470,25 @@ public class TrackerService extends Service implements SensorEventListener, Moti
     }
 
     private void rolloverIfNewDay() {
-        if (!today().equals(day)) { flushTimeline(true); saveDay(); gapKcal.clear(); loadDay(); clearStill(); }
+        if (inGrace || today().equals(day)) return;
+        if (settings.grace && day != null && sinceActiveS < graceGapS() && today().equals(nextDay(day)) && clockMinute() < GRACE_MAX_MIN) {
+            // Still mid-workout at midnight: keep counting toward yesterday (the active-gap state carries on too).
+            inGrace = true;
+            Log.i(TAG, "grace: midnight while active, still counting for " + day);
+            writeLive();
+            return;
+        }
+        flushTimeline(true); saveDay(); gapKcal.clear(); loadDay(); clearStill();
     }
 
+    /** Grace is over: close yesterday (with its grace stats) and start the new day. */
+    private void endGrace() {
+        graceEndMin = minute();
+        inGrace = false;
+        Log.i(TAG, String.format(Locale.US, "grace over at %d:%02d: %.2f kcal, %d active s went to %s",
+            (graceEndMin / 60) % 24, graceEndMin % 60, graceKcal, graceActiveS, day));
+        flushTimeline(true); saveDay(); gapKcal.clear(); loadDay(); clearStill();
+    }
     private void clearStill() { stillKcal = stillTravel = stillTurn = 0; stillWorn = 0; stillApps.clear(); }
 
     // ---------- per-app time and the day's timeline ----------
@@ -414,10 +499,15 @@ public class TrackerService extends Service implements SensorEventListener, Moti
         return v;
     }
 
-    private static int minuteOfDay() {
+    /** The clock's minute of its own day. */
+    private int clockMinute() {
         Calendar c = Calendar.getInstance();
+        c.setTimeInMillis(now());
         return c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE);
     }
+
+    /** Minute of the day being counted: past 1440 during grace (00:10 after its midnight = 1450). */
+    private int minute() { return clockMinute() + (inGrace ? 1440 : 0); }
 
     private double[] timelineSlot(int minute, String pkg) {
         Map<String, double[]> m = pendingMinutes.get(minute);
@@ -438,6 +528,7 @@ public class TrackerService extends Service implements SensorEventListener, Moti
     private void credit(int minute, String pkg, double kcal, boolean still) {
         kcalToday += kcal;
         minKcal += kcal;
+        if (inGrace) graceKcal += kcal;
         slot(appsToday, pkg, 3)[1] += kcal;
         timelineSlot(minute, pkg)[0] += kcal;
         if (still) { stillKcal += kcal; slot(stillApps, pkg, 3)[1] += kcal; }
@@ -465,8 +556,7 @@ public class TrackerService extends Service implements SensorEventListener, Moti
      */
     private void flushTimeline(boolean all) {
         if (pendingMinutes.isEmpty() || day == null) return;
-        Calendar c = Calendar.getInstance();
-        int keepFrom = all ? Integer.MAX_VALUE : c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE) - 1;
+        int keepFrom = all ? Integer.MAX_VALUE : minute() - 1;
         if (pendingMinutes.firstKey() >= keepFrom) return;
         File dir = new File(TrackerStore.dir(this), "timeline");
         dir.mkdirs();
@@ -508,6 +598,13 @@ public class TrackerService extends Service implements SensorEventListener, Moti
         e.put("goal_active_min", settings.goalActiveMin);
         e.put("active_met", settings.activeMet);
         e.put("kcal_rule", settings.countResting ? "all" : "active");
+        if (inGrace || graceEndMin > 0 || graceKcal > 0) {
+            JSONObject g = new JSONObject();
+            g.put("kcal", Math.round(graceKcal * 100) / 100.0);
+            g.put("active_s", graceActiveS);
+            if (graceEndMin > 0) g.put("end_min", graceEndMin);
+            e.put("grace", g);
+        }
         e.put("apps", appsJson());
     }
 
@@ -535,6 +632,8 @@ public class TrackerService extends Service implements SensorEventListener, Moti
             putTotals(o);
             o.put("met", Math.round(lastMet * 100) / 100.0);
             o.put("active", active);
+            o.put("in_grace", inGrace);
+            if (inGrace) o.put("grace_left_s", Math.max(0, graceGapS() - sinceActiveS));
             o.put("state", state);
             o.put("app", app);
             o.put("app_label", apps == null ? app : apps.label(app));
@@ -549,6 +648,7 @@ public class TrackerService extends Service implements SensorEventListener, Moti
                         recent.put(new JSONArray().put(en.getKey()).put(a.getKey()).put(Math.round(a.getValue()[0] * 1000) / 1000.0).put((int) a.getValue()[1]).put((int) a.getValue()[2]));
             o.put("recent", recent);
             o.put("updated_ms", System.currentTimeMillis());
+            if (testClockMs != 0) o.put("test_clock_ms", testClockMs);
             TrackerStore.write(this, TrackerStore.LIVE, o);
         } catch (Exception ex) { Log.w(TAG, "writeLive", ex); }
     }
@@ -557,6 +657,7 @@ public class TrackerService extends Service implements SensorEventListener, Moti
     void resetToday() {
         kcalToday = 0; activeSecondsToday = 0; movingSecondsToday = 0; wornSecondsToday = 0; lastMilestone = 0; goalAnnounced = false;
         headTravelToday = headTurnToday = 0; active = false; quietSeconds = 0;
+        graceKcal = 0; graceActiveS = 0; graceEndMin = 0;
         clearStill();
         appsToday.clear();
         pendingMinutes.clear();
@@ -565,6 +666,19 @@ public class TrackerService extends Service implements SensorEventListener, Moti
         saveDay();
         writeLive();
         Log.i(TAG, "today reset");
+    }
+
+    /** Debug (test hook): drop a day from history.json and its timeline/minute logs, for days a test made up. */
+    private void forgetDay(String key) {
+        if (key == null || key.equals(day)) { Log.w(TAG, "TRACKER test: won't forget " + key); return; }
+        JSONObject h = TrackerStore.read(this, TrackerStore.HISTORY);
+        JSONObject days = h.optJSONObject("days");
+        if (days != null) days.remove(key);
+        TrackerStore.write(this, TrackerStore.HISTORY, h);
+        new File(new File(TrackerStore.dir(this), "timeline"), key + ".csv").delete();
+        File ext = getExternalFilesDir(null);
+        if (ext != null) new File(ext, "tracker-" + key + ".csv").delete();
+        Log.i(TAG, "TRACKER test: forgot " + key);
     }
 
     /** One CSV row per minute, for tuning: Android/data/com.jazzy.tidepool/files/tracker-<day>.csv */
