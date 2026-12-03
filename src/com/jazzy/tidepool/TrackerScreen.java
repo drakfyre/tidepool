@@ -232,7 +232,7 @@ final class TrackerScreen {
         content.addView(section("This week"));
         content.addView(new WeekStrip(act, week()), new LinearLayout.LayoutParams(-1, dp(92)));
 
-        content.addView(section("Today's apps"));
+        content.addView(section(grace ? TrackerService.weekday(l.optString("day")) + "'s apps" : "Today's apps"));
         appTable(l);
         TextView more = chip(grace ? "Timeline (" + TrackerService.weekday(l.optString("day")) + ") ›" : "Today's timeline ›", false);
         more.setOnClickListener(v -> { dayKey = grace ? l.optString("day") : today(); show(DAY); });
@@ -504,10 +504,12 @@ final class TrackerScreen {
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         int lo = BINS - 1, hi = 0, sel = -1;
         final int handedBackBins;     // bins at the start that counted for the day before (grace)
+        final int handedBackMin;
         double max = 0.5;
         DayChart(Context c, Map<String, double[]>[] bins, int mode, int handedBackMin) {
             super(c);
             this.bins = bins; this.mode = mode;
+            this.handedBackMin = handedBackMin;
             handedBackBins = (handedBackMin + 9) / 10;
             if (handedBackBins > 0) { lo = 0; hi = Math.max(hi, handedBackBins - 1); }
             for (int i = 0; i < BINS; i++) if (bins[i] != null && !bins[i].isEmpty()) {
@@ -548,7 +550,7 @@ final class TrackerScreen {
             // whose first minutes went to the day before, split by a dashed midnight line.
             p.setColor(0x223f2f8f);
             if (hi >= 144) c.drawRect((144 - lo) * bw, 0, w, h, p);
-            if (handedBackBins > 0 && lo == 0) c.drawRect(0, 0, handedBackBins * bw, h, p);
+            if (handedBackBins > 0 && lo == 0) c.drawRect(0, 0, handedBackMin / 10f * bw, h, p);
             if (hi >= 144 && lo < 144) {
                 p.setColor(0x99c9b8ff);
                 float mx = (144 - lo) * bw;
