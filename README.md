@@ -107,7 +107,8 @@ app-op, Android asks you to tap to confirm instead.
   (default 5, "Grace ends after") when the clock passes midnight, the day doesn't roll over yet: your workout keeps
   counting toward the day before, so you can still make its goal. Only active time earns calories during grace (even
   with "Count resting calories" on). Grace ends at the first stretch of that many minutes without active time, when
-  you take the headset off, the screen turns off or tracking is paused, or 6 hours after midnight at most. The pill
+  grace is turned off, or 6 hours after midnight at most (a break with the headset off counts nothing but only ends
+  grace once it reaches those minutes). The pill
   and Today show a 🌙 while it lasts; the day before's timeline grows extra columns past 24:00 (moonlit, after a
   dashed midnight line), and the next day's timeline shows its first minutes as a band "counted for the day before".
   Days with grace get a 🌙 in the calendar. Test hook: `--el clock <epoch ms>` runs a virtual clock (1 s per fake

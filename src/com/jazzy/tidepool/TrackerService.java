@@ -57,8 +57,9 @@ public class TrackerService extends Service implements SensorEventListener, Moti
      * Grace (setting "grace", Jazzy 2026-12-03): if you were active within the last "grace_min" minutes
      * when the date changes, the day doesn't roll over yet: everything keeps counting toward yesterday
      * (timeline minutes 1440+, i.e. "24:10"), so a workout that runs past midnight can still make
-     * yesterday's goal. Grace ends at the first second that makes grace_min minutes without active time,
-     * when tracking stops counting (off-head, screen off, paused), or GRACE_MAX_MIN after midnight.
+     * yesterday's goal. Grace ends once grace_min minutes pass (wall clock) without active time, whatever
+     * happens meanwhile (a break with the headset off counts nothing but doesn't end it early), when grace
+     * is turned off, or GRACE_MAX_MIN after midnight.
      * While in grace only active time earns kcal, even with count_resting on.
      */
     static final int GRACE_MAX_MIN = 360;
@@ -94,8 +95,8 @@ public class TrackerService extends Service implements SensorEventListener, Moti
     private int quietSeconds;  // seconds since the last second at or above the active MET, while active
     private int lastMilestone;
     private boolean goalAnnounced;
-    /** Seconds since the last second at or above the active MET (huge while not counting). */
-    private int sinceActiveS = Integer.MAX_VALUE / 2;
+    /** Clock time of the last counted second at or above the active MET (0 = none since the tracker started). */
+    private long lastActiveMs;
     private boolean inGrace;
     /** This day's grace after its midnight: kcal and active seconds credited, and the minute it ended (1440+). */
     private double graceKcal;
@@ -223,11 +224,9 @@ public class TrackerService extends Service implements SensorEventListener, Moti
         app = apps.current();
         boolean screenOn = pm.isInteractive() || testScreen;
         boolean counting = screenOn && wear.onHead() && !settings.paused && !testOff;
-        if (!counting) sinceActiveS = Integer.MAX_VALUE / 2;
-        else if (met >= settings.activeMet) sinceActiveS = 0;
-        else sinceActiveS++;
+        if (counting && met >= settings.activeMet) lastActiveMs = now();
         // Grace ends here (after any take-back above, so that comes off yesterday). This second then counts for the new day.
-        if (inGrace && (sinceActiveS >= graceGapS() || !settings.grace || clockMinute() >= GRACE_MAX_MIN)) endGrace();
+        if (inGrace && (sinceActiveMs() >= graceGapS() * 1000L || !settings.grace || clockMinute() >= GRACE_MAX_MIN)) endGrace();
         // This second's burn estimate. By default it only counts inside active time (setting
         // "count_resting" = true counts every on-head second, the pre-0.4.2 behaviour).
         double kcal = counting ? MotionEstimator.kcalPerSecond(met, settings.weightKg) : 0;
@@ -322,11 +321,22 @@ public class TrackerService extends Service implements SensorEventListener, Moti
             if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) == 0) return;
             if (in.hasExtra("clock")) {   // --el clock <epoch ms> (0 = back to real time)
                 testClockMs = in.getLongExtra("clock", 0);
-                sinceActiveS = Integer.MAX_VALUE / 2;
+                lastActiveMs = 0;
                 if (testClockMs == 0) testScreen = testOff = false;
             }
             if (in.hasExtra("forget")) forgetDay(in.getStringExtra("forget"));   // --es forget yyyy-MM-dd (test days only!)
             testOff = in.getBooleanExtra("off", testOff);   // --ez off true: as if off-head
+            if (in.hasExtra("undo_app")) {   // take back fake active seconds that hit a real day: --es undo_app PKG --ef undo_kcal K --ei undo_s S
+                double k = in.getFloatExtra("undo_kcal", 0); int sec = in.getIntExtra("undo_s", 0);
+                kcalToday = Math.max(0, kcalToday - k);
+                activeSecondsToday = Math.max(0, activeSecondsToday - sec);
+                movingSecondsToday = Math.max(0, movingSecondsToday - sec);
+                wornSecondsToday = Math.max(0, wornSecondsToday - sec);
+                double[] a = appsToday.get(in.getStringExtra("undo_app"));
+                if (a != null) { a[0] = Math.max(0, a[0] - sec); a[1] = Math.max(0, a[1] - k); a[2] = Math.max(0, a[2] - sec); }
+                saveDay(); writeLive();
+                Log.i(TAG, String.format(Locale.US, "TRACKER test: took back %.2f kcal, %d s from %s", k, sec, in.getStringExtra("undo_app")));
+            }
             if (in.getBooleanExtra("reset", false)) resetToday();
             if (in.hasExtra("no_sensor")) {   // debug: act as if the headset had no motion sensor (until the tracker restarts)
                 if (sm != null) sm.unregisterListener(TrackerService.this);
@@ -441,6 +451,8 @@ public class TrackerService extends Service implements SensorEventListener, Moti
 
     private int graceGapS() { return (int) Math.round(settings.graceMin * 60); }
 
+    private long sinceActiveMs() { return lastActiveMs == 0 ? Long.MAX_VALUE : now() - lastActiveMs; }
+
     private void loadDay() {
         day = today();
         JSONObject e = TrackerStore.read(this, TrackerStore.HISTORY).optJSONObject("days");
@@ -471,7 +483,7 @@ public class TrackerService extends Service implements SensorEventListener, Moti
 
     private void rolloverIfNewDay() {
         if (inGrace || today().equals(day)) return;
-        if (settings.grace && day != null && sinceActiveS < graceGapS() && today().equals(nextDay(day)) && clockMinute() < GRACE_MAX_MIN) {
+        if (settings.grace && day != null && sinceActiveMs() < graceGapS() * 1000L && today().equals(nextDay(day)) && clockMinute() < GRACE_MAX_MIN) {
             // Still mid-workout at midnight: keep counting toward yesterday (the active-gap state carries on too).
             inGrace = true;
             Log.i(TAG, "grace: midnight while active, still counting for " + day);
@@ -633,7 +645,7 @@ public class TrackerService extends Service implements SensorEventListener, Moti
             o.put("met", Math.round(lastMet * 100) / 100.0);
             o.put("active", active);
             o.put("in_grace", inGrace);
-            if (inGrace) o.put("grace_left_s", Math.max(0, graceGapS() - sinceActiveS));
+            if (inGrace) o.put("grace_left_s", Math.max(0, graceGapS() - sinceActiveMs() / 1000));
             o.put("state", state);
             o.put("app", app);
             o.put("app_label", apps == null ? app : apps.label(app));
