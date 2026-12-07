@@ -924,9 +924,9 @@ public class Pool implements GLSurfaceView.Renderer {
     }
 
     // ---------------------------------------------------------------- a tile turned over (hold it; Jazzy 2026-12-06)
-    // One at a time. It spins about its upright axis, slicing the water, and grows so its back can be read.
+    // One at a time. It spins about its upright axis, slicing the water, pops forward, then grows so its back can be read.
     // takeApps() waits while card >= 0, so the index stays good and no tile moves under it.
-    static final float CARD_S = 0.6f, TILE_D = 0.15f;   // seconds per turn; thickness of a tile + its back, in tile sizes
+    static final float CARD_S = 0.95f, TILE_D = 0.15f;   // seconds for spin + pop + grow; thickness of a tile + its back, in tile sizes
     volatile int card = -1;
     boolean cardOpen = false, cardMid = false;   // wanted side; passed edge-on this turn
     float cardAmt = 0, cardShutAt = -1, btnAmt = 0;
@@ -958,6 +958,9 @@ public class Pool implements GLSurfaceView.Renderer {
     }
 
     void closeCard() { if (cardOpen) { cardOpen = false; cardMid = false; cardShutAt = -1; } }
+
+    /** Smooth 0..1 while v goes a..b. */
+    static float phase(float v, float a, float b) { float u = Math.max(0, Math.min(1, (v - a) / (b - a))); return u * u * (3 - 2 * u); }
 
     static float aspect(Apps.App a) { return a.wide ? Apps.WIDE_ASPECT : 1; }
 
@@ -993,8 +996,8 @@ public class Pool implements GLSurfaceView.Renderer {
         if (cardShutAt >= 0 && t > cardShutAt) closeCard();
         float d = Math.min(dt, 0.05f) / CARD_S;
         // facts not read yet: wait just short of edge-on
-        cardAmt = cardOpen ? Math.min(cardTex == 0 ? Math.max(cardAmt, 0.42f) : 1, cardAmt + d) : Math.max(0, cardAmt - d);
-        if (!cardMid && (cardOpen ? cardAmt > 0.5f : cardAmt < 0.5f)) {   // edge-on: it cuts the water
+        cardAmt = cardOpen ? Math.min(cardTex == 0 ? Math.max(cardAmt, 0.22f) : 1, cardAmt + d) : Math.max(0, cardAmt - d);
+        if (!cardMid && (cardOpen ? cardAmt > 0.25f : cardAmt < 0.25f)) {   // edge-on: it cuts the water
             cardMid = true;
             float[] c = tileCentre(card);
             if (c != null) {
@@ -1436,16 +1439,23 @@ public class Pool implements GLSurfaceView.Renderer {
             }
             float sc = size * grow * (1 + hoverAmt[i] * 0.06f);
             float turn = 0;
-            if (i == card) {   // turning over: to a readable size, nudged in from the edges, floating above the water
-                float a = cardAmt, ce2 = a * a * (3 - 2 * a), as = aspect(apps.list.get(i));
+            if (i == card) {   // spin in place, pop forward, then grow (Jazzy): never through the other tiles
+                float spin = phase(cardAmt, 0, 0.5f), out = phase(cardAmt, 0.42f, 0.70f), big = phase(cardAmt, 0.60f, 1);
+                float as = aspect(apps.list.get(i));
                 float S = Math.min(Math.min(size * 2.6f, H * 0.68f), W * 0.80f / as);
-                float mx = Math.max(0, W / 2 - S * as / 2 - 0.05f * W), my = Math.max(0, H / 2 - S / 2 - 0.13f * H);
-                x += (Math.max(-mx, Math.min(mx, x)) - x) * ce2;
-                y += (Math.max(-my, Math.min(my, y)) - y) * ce2;
-                z += (pop + 0.02f - z) * ce2;
-                sc += (S - sc) * ce2;
-                tilt *= 1 - 0.7f * ce2;
-                turn = 180 * ce2;
+                // spinning: back on its own spot of the drum (the hover pull leans off-centre rows over their neighbours)
+                float home = phase(cardAmt, 0, 0.12f);
+                x += (tX[i] - x) * home;
+                y += (drumR * (float) Math.sin(th) - y) * home;
+                // out: far enough that even the rear of the full-size card floats in front of every other tile
+                z += (pop + TILE_D * S + 0.012f - z) * out;
+                // grow, nudged in from the panel's edges
+                float mx = Math.max(0, W / 2 - S * as / 2 - 0.08f * W), my = Math.max(0, H / 2 - S / 2 - 0.13f * H);
+                x += (Math.max(-mx, Math.min(mx, x)) - x) * big;
+                y += (Math.max(-my, Math.min(my, y)) - y) * big;
+                sc += (S - sc) * big;
+                tilt *= 1 - 0.7f * out;
+                turn = 180 * spin;
             }
             float[] m = new float[16];
             Matrix.setIdentityM(m, 0);

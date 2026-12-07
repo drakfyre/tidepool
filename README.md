@@ -38,7 +38,7 @@ app-op, Android asks you to tap to confirm instead.
 - Tap: the tile hops, dives into the water with a splash, galaxy flares, app launches.
   Coming back, all tiles rise out of the water again.
 - Drag up/down or thumbstick: spin the rolodex (rows sink at the top and bottom). Tap open water: ripple.
-- Hold a tile: it spins around, slicing the water, and grows so you can read its back: a **Favorite** button, version,
+- Hold a tile: it spins around, slicing the water, pops forward and grows so you can read its back: a **Favorite** button, version,
   updated / installed dates, size, where it came from, type, play time and calories (what's known; size with data and
   play time need Usage access, calories need tracking). Tap anywhere else or scroll to turn it back; it turns back by
   itself after the Favorite button. (`TileBack.java`; debug `--es hold_pkg PKG`, `--ef hold_x F --ef hold_y F`.)
