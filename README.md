@@ -38,7 +38,11 @@ app-op, Android asks you to tap to confirm instead.
 - Tap: the tile hops, dives into the water with a splash, galaxy flares, app launches.
   Coming back, all tiles rise out of the water again.
 - Drag up/down or thumbstick: spin the rolodex (rows sink at the top and bottom). Tap open water: ripple.
-- Long-press a tile: favorite it (star), again to unfavorite. Favorites get a copy at the top, in the current sort
+- Hold a tile: it spins around, slicing the water, and grows so you can read its back: a **Favorite** button, version,
+  updated / installed dates, size, where it came from, type, play time and calories (what's known; size with data and
+  play time need Usage access, calories need tracking). Tap anywhere else or scroll to turn it back; it turns back by
+  itself after the Favorite button. (`TileBack.java`; debug `--es hold_pkg PKG`, `--ef hold_x F --ef hold_y F`.)
+- Favorites get a star and a copy at the top, in the current sort
   order; the original stays in the full list (star too), which starts on a new row after them.
 - Tiles coming up out of the water are wet: a film drains down the face, leaving beads that wobble, then run off
   as little lenses (flipped art) leaving rivulets like water on a camera lens (MGS2 style: soft streaks that smear the art

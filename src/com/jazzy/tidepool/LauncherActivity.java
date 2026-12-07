@@ -22,7 +22,7 @@ import com.example.stereowindow.HeadTracker;
 
 /**
  * Tidepool: a stereo launcher panel. Taps launch, drag or thumbstick scrolls the rolodex,
- * long-press pins an app to the top. Debug: am broadcast -a com.jazzy.tidepool.TUNE -p com.jazzy.tidepool
+ * holding a tile turns it over (favorite button + app info). Debug: am broadcast -a com.jazzy.tidepool.TUNE -p com.jazzy.tidepool
  *   --ez debug true|false   --ez shot true   --ef tap_x F --ef tap_y F [--ez dry true]
  *   --ef hover_x F --ef hover_y F   --ef scroll F (rows)   --ez reload true
  */
@@ -217,6 +217,7 @@ public class LauncherActivity extends Activity {
                     return true;
                 case MotionEvent.ACTION_MOVE:
                     sample(e);
+                    if (longFired && pool.card >= 0) return true;   // still holding the tile it just turned over: a shaky hand isn't a drag
                     if (!moved && Math.hypot(e.getX() - sx, e.getY() - sy) > 14) {
                         moved = true;
                         v.removeCallbacks(longPress);
@@ -257,26 +258,19 @@ public class LauncherActivity extends Activity {
         Log.i(TAG, sb.toString());
     }
 
-    /** Long-press a tile: pin it to the top (or unpin), with a splash. */
+    /** Hold a tile: it spins around to its back (Favorite button + version etc., TileBack). */
     final Runnable longPress = () -> {
+        if (pool.card >= 0) return;   // already turned over: a slow press there is still a tap
         longFired = true;
-        gl.queueEvent(() -> {
-            int i = pool.pressed;
-            if (i < 0 || pool.apps == null) return;
-            Apps.App app = pool.apps.list.get(i);
-            float[] c = pool.tileCentre(i);
-            if (c != null) { pool.rippleM(c[0], c[1], 1.2f); }
-            pool.flare = Math.max(pool.flare, 0.6f);
-            pool.pressed = -1;
-            final String key = app.pkg + "/" + app.cls;
-            final boolean pin = !app.pinned;
-            runOnUiThread(() -> {
-                getSharedPreferences("pins", MODE_PRIVATE).edit().putBoolean(key, pin).apply();
-                log((pin ? "PIN " : "UNPIN ") + key);
-                reloadApps();
-            });
-        });
+        gl.queueEvent(() -> pool.openCard(pool.pressed));
     };
+
+    void setPinned(Apps.App app, boolean pin) {
+        String key = app.pkg + "/" + app.cls;
+        getSharedPreferences("pins", MODE_PRIVATE).edit().putBoolean(key, pin).apply();
+        log((pin ? "PIN " : "UNPIN ") + key);
+        reloadApps();
+    }
 
     // ---------------------------------------------------------------- apps
     Thread loader;
@@ -752,10 +746,20 @@ public class LauncherActivity extends Activity {
                 }
                 if (i.hasExtra("row_sound") && sounds != null) sounds.rowVolume = i.getFloatExtra("row_sound", 0.08f);
                 if (i.hasExtra("gputime")) pool.gpu.on = i.getBooleanExtra("gputime", false);
+                if (i.hasExtra("hold_x")) {   // debug: = holding a tile
+                    pool.press(i.getFloatExtra("hold_x", 0.5f), i.getFloatExtra("hold_y", 0.5f));
+                    pool.openCard(pool.pressed);
+                    pool.release(false);
+                }
+                if (i.hasExtra("hold_pkg") && pool.apps != null)   // debug: = holding this app's tile (first match; scrolls to it)
+                    for (int k = 0; k < pool.apps.list.size(); k++) if (pool.apps.list.get(k).pkg.equals(i.getStringExtra("hold_pkg"))) {
+                        if (pool.card < 0 && k < pool.tPos.length) { pool.scroll = pool.tPos[k]; pool.openCard(k); }
+                        break;
+                    }
                 if (i.hasExtra("tap_x")) {
                     float x = i.getFloatExtra("tap_x", 0.5f), y = i.getFloatExtra("tap_y", 0.5f);
                     pool.press(x, y);
-                    log("TAP test (" + x + ", " + y + ") -> tile " + pool.pressed
+                    log("TAP test (" + x + ", " + y + ") -> card " + pool.card + " hit " + pool.cardPress + ", tile " + pool.pressed
                             + (pool.pressed >= 0 && pool.apps != null ? " " + pool.apps.list.get(pool.pressed).label : ""));
                     pool.release(true);
                 }

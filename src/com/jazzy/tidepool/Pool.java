@@ -63,7 +63,7 @@ public class Pool implements GLSurfaceView.Renderer {
     final float[] texM = new float[16], frostHead = new float[7];
     boolean frostHeadValid = false;
     String camTiming = "";
-    Mesh particles, quad, tile, tileWide;
+    Mesh particles, quad, tile, tileWide, back, backWide;
     static final float SIZE_K = 0.78f;   // tile size / column pitch
     final long start = SystemClock.uptimeMillis();
     long lastNs = 0;
@@ -465,6 +465,7 @@ public class Pool implements GLSurfaceView.Renderer {
         "in vec3 vW; in vec3 vN; in vec2 vUV; in float vFront; out vec4 o;\n" +
         "uniform sampler2D uAtlas, uCam; uniform vec4 uCell; uniform vec3 uEye, uColor;\n" +
         "uniform float uTime, uHover, uHasCam, uAlpha, uRefl, uChrome, uWet, uAspect;\n" +
+        "uniform vec4 uBtn; uniform float uBtnAmt;\n" +   // tile back: the pointed-at button glows (rect in face uv)
         NOISE_FN + HM_FN + WET_FN +
         // shiny trophy environment (N64 Mario Kart chrome): bright sky + puffy clouds, glowing pink-gold
         // horizon, warm checkered ground, a sun glint. R = reflection direction in window space.
@@ -522,6 +523,10 @@ public class Pool implements GLSurfaceView.Renderer {
         "  if (!front && uHasCam > 0.5) c += (1. - 0.7*uChrome) * texture(uCam, clamp(0.5 + n.xy*0.42, 0.02, 0.98)).rgb * 0.35;\n" +
         "  c += spec*(front ? 0.18 : 0.7) + fres*mix(uColor, vec3(1.), 0.5)*0.35;\n" +
         "  c += uHover * (0.07 + fres*0.6) * mix(uColor, vec3(1.), 0.35);\n" +
+        "  if (uBtnAmt > 0.001 && front) { vec2 as = vec2(uAspect, 1.), hb = (uBtn.zw - uBtn.xy)*0.5*as;\n" +
+        "    vec2 q = abs((vUV - (uBtn.xy + uBtn.zw)*0.5)*as) - hb + hb.y;\n" +
+        "    float sd = length(max(q, 0.)) - hb.y;\n" +
+        "    c += uBtnAmt * vec3(1., 0.85, 0.5) * (0.22*smoothstep(0.004, -0.004, sd) + 0.35*exp(-abs(sd)*60.)); }\n" +
         // wet: a touch darker + glossier, beads with a dark edge and a bright glint
         "  if (wWet + wHl > 0.) { c *= 1. - 0.14*wWet - 0.22*wRim; c += wWet*(spec*0.6 + fres*0.25 + 0.035) + wHl*vec3(0.95, 1.0, 1.0); }\n" +
         // underwater: bluer, darker, caustic shimmer, then gone
@@ -826,6 +831,10 @@ public class Pool implements GLSurfaceView.Renderer {
         quad = new Mesh(new float[]{-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1}, 2);
         tile = new Mesh(tileMesh(1, 0.14f, 0.04f, 0.11f, 6), 8);
         tileWide = new Mesh(tileMesh(Apps.WIDE_ASPECT, 0.14f, 0.04f, 0.11f, 6), 8);
+        // the back of a flipped tile: the same face + chamfer, no sides, stuck on the tile's rear
+        back = new Mesh(tileMesh(1, 0.14f, 0.04f, 0.04f, 6), 8);
+        backWide = new Mesh(tileMesh(Apps.WIDE_ASPECT, 0.14f, 0.04f, 0.04f, 6), 8);
+        card = -1; cardTex = 0;
         atlas = new int[0];
         if (apps != null && pending == null) pending = apps;   // context lost: upload the atlas again
         apps = null;
@@ -844,7 +853,7 @@ public class Pool implements GLSurfaceView.Renderer {
 
     void takeApps() {
         Apps a = pending;
-        if (a == null) return;
+        if (a == null || (card >= 0 && apps != null)) return;   // a tile is turned over: the new list waits until it is back
         pending = null;
         if (atlas.length > 0) GLES30.glDeleteTextures(atlas.length, atlas, 0);
         atlas = new int[a.pages.size()];
@@ -872,12 +881,14 @@ public class Pool implements GLSurfaceView.Renderer {
     /** Back from a launched app (or freshly shown): everything rises out of the water again. */
     void resurface() {
         launching = -1; launchFired = false; launchHold = false;
+        closeCard();
         riseT0 = t;
         flare = Math.max(flare, 0.5f);
     }
 
     // ---------------------------------------------------------------- input (GL thread)
     void dragBy(float fy) {    // fy = fraction of the panel height, + = finger moved down
+        closeCard();
         float d = -fy * lastH / pitch;
         scroll += d;
         dragVel = dragVel * 0.6f + (d / Math.max(1e-3f, curDt)) * 0.4f;   // visual only (galaxy spin); the fling uses event times
@@ -891,7 +902,7 @@ public class Pool implements GLSurfaceView.Renderer {
         Log.i(TAG, String.format("FLING %.2f rows/s (raw %.2f) from scroll %.2f", vel, v, scroll));
     }
 
-    void wheel(float d) { vel = Math.max(-14, Math.min(14, vel - d * 3.2f)); }
+    void wheel(float d) { closeCard(); vel = Math.max(-14, Math.min(14, vel - d * 3.2f)); }
 
     /** Index of the app tile under a window point (fractions), as seen from the centre eye, or -1. */
     int pick(float fx, float fy) {
@@ -912,8 +923,128 @@ public class Pool implements GLSurfaceView.Renderer {
         return best;
     }
 
+    // ---------------------------------------------------------------- a tile turned over (hold it; Jazzy 2026-12-06)
+    // One at a time. It spins about its upright axis, slicing the water, and grows so its back can be read.
+    // takeApps() waits while card >= 0, so the index stays good and no tile moves under it.
+    static final float CARD_S = 0.6f, TILE_D = 0.15f;   // seconds per turn; thickness of a tile + its back, in tile sizes
+    volatile int card = -1;
+    boolean cardOpen = false, cardMid = false;   // wanted side; passed edge-on this turn
+    float cardAmt = 0, cardShutAt = -1, btnAmt = 0;
+    int cardTex = 0, cardPress = -1;             // cardPress: what the finger went down on (-1 outside, 0 the card, 1 the button)
+    TileBack cardInfo;
+
+    void openCard(int i) {
+        if (card >= 0 || apps == null || launching >= 0 || i < 0 || i >= apps.list.size()) return;
+        card = i; cardOpen = true; cardMid = false; cardAmt = 0; cardShutAt = -1; cardInfo = null; btnAmt = 0; cardPress = -1;
+        if (cardTex != 0) { GLES30.glDeleteTextures(1, new int[]{cardTex}, 0); cardTex = 0; }
+        pressed = -1; hovered = -1; vel = 0;
+        final Apps.App app = apps.list.get(i);
+        tintColor = app.color;
+        final boolean fav = app.pinned;
+        new Thread(() -> {
+            TileBack b;
+            try { b = TileBack.load(act, app); }
+            catch (Throwable e) { Log.e(TAG, "BACK load", e); b = new TileBack(); b.title = app.label; b.pkg = app.pkg; }
+            final TileBack info = b;
+            final Bitmap bm = b.draw(app.color, fav, aspect(app));
+            act.gl.queueEvent(() -> {
+                if (card < 0 || apps == null || apps.list.get(card) != app) { bm.recycle(); return; }   // gone meanwhile
+                cardInfo = info; uploadCard(bm);
+                StringBuilder sb = new StringBuilder("BACK " + app.label);
+                for (String[] kv : info.rows) sb.append(" | ").append(kv[0]).append(": ").append(kv[1]);
+                Log.i(TAG, sb.toString());
+            });
+        }, "tileback").start();
+    }
+
+    void closeCard() { if (cardOpen) { cardOpen = false; cardMid = false; cardShutAt = -1; } }
+
+    static float aspect(Apps.App a) { return a.wide ? Apps.WIDE_ASPECT : 1; }
+
+    void uploadCard(Bitmap bm) {
+        if (cardTex == 0) { int[] id = new int[1]; GLES30.glGenTextures(1, id, 0); cardTex = id[0]; }
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0);
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, cardTex);
+        GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bm, 0);
+        GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D);
+        texParams(GLES30.GL_LINEAR_MIPMAP_LINEAR);
+        bm.recycle();
+    }
+
+    /** Favorite button: the star fills in right away; the tiles re-sort once the card has turned back. */
+    void cardFavorite() {
+        final Apps.App app = apps.list.get(card);
+        final boolean pin = !app.pinned;
+        for (Apps.App x : apps.list) if (x.pkg.equals(app.pkg) && x.cls.equals(app.cls)) x.pinned = pin;
+        uploadCard(cardInfo.draw(app.color, pin, aspect(app)));
+        float[] c = tileCentre(card);
+        if (c != null) {
+            rippleM(c[0], c[1], 1.2f);
+            if (act.sounds != null) act.sounds.plop(spatial(c[0], c[1], 0));
+        }
+        flare = Math.max(flare, 0.6f);
+        cardShutAt = t + 0.8f;
+        act.runOnUiThread(() -> act.setPinned(app, pin));
+    }
+
+    void stepCard(float dt) {
+        if (card < 0) return;
+        if (tilesDown || sortHold) closeCard();
+        if (cardShutAt >= 0 && t > cardShutAt) closeCard();
+        float d = Math.min(dt, 0.05f) / CARD_S;
+        // facts not read yet: wait just short of edge-on
+        cardAmt = cardOpen ? Math.min(cardTex == 0 ? Math.max(cardAmt, 0.42f) : 1, cardAmt + d) : Math.max(0, cardAmt - d);
+        if (!cardMid && (cardOpen ? cardAmt > 0.5f : cardAmt < 0.5f)) {   // edge-on: it cuts the water
+            cardMid = true;
+            float[] c = tileCentre(card);
+            if (c != null) {
+                rippleM(c[0], c[1], 1.1f);
+                drips(c[0], c[1], 0.004f, 8); bubbles(c[0], c[1], -0.004f, 8);
+                if (act != null && act.sounds != null) act.sounds.row(!cardOpen, spatial(c[0], c[1], 0), 0.8f);
+            }
+        }
+        boolean over = cardOpen && cardAmt >= 1 && hoverFx >= 0 && cardHit(hoverFx, hoverFy) == 1;
+        btnAmt += ((over || cardPress == 1 ? 1 : 0) - btnAmt) * (1 - (float) Math.exp(-dt * 14));
+        if (!cardOpen && cardAmt <= 0) card = -1;
+    }
+
+    /** The back's own matrix: on the rear of tile matrix m, facing the other way. */
+    static float[] backModel(float[] m) {
+        float[] b = m.clone();
+        Matrix.translateM(b, 0, 0, 0, -TILE_D);
+        Matrix.rotateM(b, 0, 180, 0, 1, 0);
+        return b;
+    }
+
+    /** What's under a window point: 1 the Favorite button, 0 the rest of the card, -1 outside. */
+    int cardHit(float fx, float fy) {
+        for (int k = 0; k < visN; k++) {
+            if (visIdx[k] != card) continue;
+            float[] h = hit(backModel(visModel[k]), fx, fy);
+            if (h == null || Math.abs(h[0]) > visHalf[k] || Math.abs(h[1]) > 0.5f) return -1;
+            float u = h[0] / (2 * visHalf[k]) + 0.5f, v = 0.5f - h[1];
+            float[] b = TileBack.BTN;
+            return u >= b[0] && u <= b[2] && v >= b[1] && v <= b[3] ? 1 : 0;
+        }
+        return -1;
+    }
+
+    /** Where the centre eye's ray through a window point meets a tile's face: local x, y (null = behind). */
+    float[] hit(float[] m, float fx, float fy) {
+        float[] inv = new float[16], o = new float[4], d = new float[4];
+        if (!Matrix.invertM(inv, 0, m, 0)) return null;
+        Matrix.multiplyMV(o, 0, inv, 0, new float[]{ce[0], ce[1], ce[2], 1}, 0);
+        Matrix.multiplyMV(d, 0, inv, 0, new float[]{(fx - 0.5f) * lastW - ce[0], (0.5f - fy) * lastH - ce[1], -ce[2], 0}, 0);
+        if (Math.abs(d[2]) < 1e-7f || -o[2] / d[2] <= 0) return null;
+        float tt = -o[2] / d[2];
+        return new float[]{o[0] + tt * d[0], o[1] + tt * d[1]};
+    }
+
     void press(float fx, float fy) {
-        pressed = launching >= 0 ? -1 : pick(fx, fy);
+        boolean c = card >= 0;
+        cardPress = c ? cardHit(fx, fy) : -1;
+        if (c && cardPress >= 0) { pressed = -1; return; }
+        pressed = c || launching >= 0 ? -1 : pick(fx, fy);   // a tile is turned over: taps beside it only turn it back
         if (pressed < 0) {   // tap the open water: a big slow ripple + a plop, and the fish nearby dart away
             // (Jazzy: lower frequency, higher amplitude) scale 1.7 = 1.7x the wavelength
             rippleSpan((fx - 0.5f) * lastW, (0.5f - fy) * lastH, 0, tapStrength, tapScale);
@@ -923,6 +1054,14 @@ public class Pool implements GLSurfaceView.Renderer {
     }
 
     void release(boolean tap) {
+        if (card >= 0) {
+            if (tap && cardOpen) {
+                if (cardPress == 1 && cardInfo != null && cardAmt > 0.8f) cardFavorite();
+                else closeCard();
+            }
+            cardPress = -1; pressed = -1;
+            return;
+        }
         if (tap && pressed >= 0 && launching < 0) startLaunch(pressed);
         pressed = -1;
     }
@@ -1144,9 +1283,10 @@ public class Pool implements GLSurfaceView.Renderer {
         flare *= (float) Math.exp(-dt * 1.4f);
         stepParticles(dt);
         stepSea(dt);
+        stepCard(dt);
         // hover follows the pointer
         int hv = -1;
-        if (!dragging && hoverFx >= 0 && launching < 0) hv = pick(hoverFx, hoverFy);
+        if (!dragging && hoverFx >= 0 && launching < 0 && card < 0) hv = pick(hoverFx, hoverFy);
         if (hv != hovered) {
             hovered = hv;
             if (hv >= 0 && apps != null) {
@@ -1158,10 +1298,10 @@ public class Pool implements GLSurfaceView.Renderer {
         for (int i = 0; i < hoverAmt.length; i++) {
             hoverAmt[i] += ((i == hovered ? 1 : 0) - hoverAmt[i]) * (1 - (float) Math.exp(-dt * 12));
             pressAmt[i] += ((i == pressed ? 1 : 0) - pressAmt[i]) * (1 - (float) Math.exp(-dt * 18));
-            boolean face = i == hovered || i == pressed || i == launching;
+            boolean face = i == hovered || i == pressed || i == launching || i == card;
             faceAmt[i] += ((face ? 1 : 0) - faceAmt[i]) * (1 - (float) Math.exp(-dt * (face ? 9 : 6)));
         }
-        tintAmt += ((hovered >= 0 || launching >= 0 ? 1 : 0) - tintAmt) * (1 - (float) Math.exp(-dt * 3));
+        tintAmt += ((hovered >= 0 || launching >= 0 || card >= 0 ? 1 : 0) - tintAmt) * (1 - (float) Math.exp(-dt * 3));
         if (launching >= 0) {
             float u = (t - launchT0) / 0.8f;
             if (u > 0.22f && !splashed) {                      // it hits the water
@@ -1295,12 +1435,29 @@ public class Pool implements GLSurfaceView.Renderer {
                 if (launchHold) z = -0.2f;
             }
             float sc = size * grow * (1 + hoverAmt[i] * 0.06f);
+            float turn = 0;
+            if (i == card) {   // turning over: to a readable size, nudged in from the edges, floating above the water
+                float a = cardAmt, ce2 = a * a * (3 - 2 * a), as = aspect(apps.list.get(i));
+                float S = Math.min(Math.min(size * 2.6f, H * 0.68f), W * 0.80f / as);
+                float mx = Math.max(0, W / 2 - S * as / 2 - 0.05f * W), my = Math.max(0, H / 2 - S / 2 - 0.13f * H);
+                x += (Math.max(-mx, Math.min(mx, x)) - x) * ce2;
+                y += (Math.max(-my, Math.min(my, y)) - y) * ce2;
+                z += (pop + 0.02f - z) * ce2;
+                sc += (S - sc) * ce2;
+                tilt *= 1 - 0.7f * ce2;
+                turn = 180 * ce2;
+            }
             float[] m = new float[16];
             Matrix.setIdentityM(m, 0);
             Matrix.translateM(m, 0, x, y, z);
             Matrix.rotateM(m, 0, (float) Math.toDegrees(-rotTh), 1, 0, 0);
             Matrix.rotateM(m, 0, tilt, 0, 1, 0.3f);
             Matrix.scaleM(m, 0, sc, sc, sc);
+            if (turn > 0) {   // about the middle of its thickness, so the back ends up where the front was
+                Matrix.translateM(m, 0, 0, 0, -TILE_D / 2);
+                Matrix.rotateM(m, 0, turn, 0, 1, 0);
+                Matrix.translateM(m, 0, 0, 0, TILE_D / 2);
+            }
             if (recordVis) {   // did it just pass through the water surface?
                 float pz = prevZ[i];
                 if (!Float.isNaN(pz) && (pz >= 0) != (z >= 0) && !(launchHold && i == launching)) {
@@ -1407,6 +1564,21 @@ public class Pool implements GLSurfaceView.Renderer {
             if (recordVis) { if (wetOn) wetRun++; else if (zTop <= -0.012f && t - wetT0[i] < 3.5f) wetSkipSub++; }
             GLES30.glUniform1f(uAspect, app.wide ? Apps.WIDE_ASPECT : 1);
             (app.wide ? tileWide : tile).draw();
+            if (i == card && cardTex != 0) {
+                float[] bm = backModel(model);
+                Matrix.multiplyMM(mvp, 0, vp, 0, bm, 0);
+                GLES30.glUniformMatrix4fv(uMVP, 1, false, mvp, 0);
+                GLES30.glUniformMatrix4fv(uModel, 1, false, bm, 0);
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, cardTex);
+                boundPage = -1;
+                GLES30.glUniform4f(uCell, 0, 0, 1, 1);
+                GLES30.glUniform1f(uHover, 0);
+                GLES30.glUniform1f(uWet, 99);   // dry: it's for reading
+                GLES30.glUniform4fv(U(tileProg, "uBtn"), 1, TileBack.BTN, 0);
+                GLES30.glUniform1f(U(tileProg, "uBtnAmt"), btnAmt);
+                (app.wide ? backWide : back).draw();
+                GLES30.glUniform1f(U(tileProg, "uBtnAmt"), 0);
+            }
         }
         GLES30.glDisable(GLES30.GL_BLEND);
     }
